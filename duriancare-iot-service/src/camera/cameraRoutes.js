@@ -61,7 +61,11 @@ function createCameraRouter({ pool, schema, esp32CameraUrl, esp32CapturePath, se
       try {
         const cfg = getCameraDeliveryConfig();
         const { command, created } = await commands.enqueueCapture(pool, schema, { deviceId: req.cameraDevice.device_id,
-          reason: "ON_DEMAND", preview: req.body?.preview === true, requestedBy: req.get("X-Auth-User-Id") ?? null,
+          // A preview frame is never stored or analysed. The flag is also read from the query string: a body
+          // sent without a JSON content type is dropped by the parser, which turned every 6 s preview into a stored
+          // MANUAL capture plus an AI run.
+          reason: "ON_DEMAND", preview: req.body?.preview === true || ["1", "true"].includes(String(req.query.preview)),
+          requestedBy: req.get("X-Auth-User-Id") ?? null,
           ttlSeconds: cfg.onDemandTtlSeconds });
         if (!command) return res.status(503).json({ error: "Camera command queue unavailable" });
         return res.status(202).json({ ...commands.commandView(command), commandId: command.id, created,

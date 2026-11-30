@@ -45,6 +45,32 @@ public class FarmAccessClient {
         return response != null && response.allowed();
     }
 
+    /** Active trees of a zone, read from farm-service as the calling user (farm-service enforces its own access). */
+    public java.util.List<ZoneTree> listZoneTrees(CultivationActor actor, String zoneId) {
+        ZoneTree[] trees = restClient.get()
+                .uri("/api/zones/{zoneId}/trees", zoneId)
+                .headers(headers -> {
+                    addInternalHeaders(headers);
+                    headers.set("X-Auth-User-Id", actor.userId());
+                    headers.set("X-Auth-Role", actor.role());
+                    if (actor.email() != null && !actor.email().isBlank()) headers.set("X-Auth-Email", actor.email());
+                })
+                .retrieve()
+                .onStatus(HttpStatusCode::is4xxClientError, (request, clientResponse) -> {
+                    throw new CultivationAccessDeniedException("Zone trees are not accessible");
+                })
+                .onStatus(HttpStatusCode::is5xxServerError, (request, clientResponse) -> {
+                    throw new IllegalStateException("Farm service is unavailable");
+                })
+                .body(ZoneTree[].class);
+        return trees == null ? java.util.List.of()
+                : java.util.Arrays.stream(trees).filter(tree -> !"REMOVED".equalsIgnoreCase(tree.status())).toList();
+    }
+
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    public record ZoneTree(String id, String treeCode, String status) {
+    }
+
     private void addInternalHeaders(HttpHeaders headers) {
         if (!internalToken.isBlank()) {
             headers.set("X-Internal-Token", internalToken);
