@@ -9,11 +9,15 @@
 // Rows are written with source='SYNTHETIC_BACKFILL' and a backfill_run_id (audit row in
 // telemetry_backfill_runs). They are inserted directly, NOT through POST /api/v1/sensors/data, so
 // they never touch iot_devices.last_seen_at, never publish to Kafka and never evaluate live alerts.
-// Soil moisture is left NULL: only air temperature/humidity are backfilled.
+// By default soil moisture is left NULL and only air temperature/humidity are backfilled.
+// BACKFILL_SOIL=true also writes a labelled synthetic soil moisture, and for slots where the device did
+// report but its soil probe gave no value (e.g. UNSTABLE wiring) a soil-only synthetic row: the genuine
+// air readings are never replaced.
 const crypto = require("node:crypto");
 const { SOURCE_DEVICE, SOURCE_SYNTHETIC, ensureTelemetryProvenanceSchema } = require("../src/telemetryProvenance");
 
 const METHOD = "diurnal-value-noise-v1";
+const SOIL_METHOD = "diurnal-value-noise-v2-soil";
 const TZ_OFFSET_MS = 7 * 3600_000; // Asia/Ho_Chi_Minh, no DST
 const HOUR_MS = 3600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -68,6 +72,24 @@ function syntheticReading(timestampMs, seed) {
   return { temperature: round1(temperature), humidity: round1(humidity) };
 }
 
+/**
+ * Plausible soil moisture (%) for an irrigated durian orchard: a watering every ~2.5 days at 06:00 that drains
+ * over the following two days, daytime evaporation, the same afternoon showers as the air model, and a slow
+ * drying from late October (farmers cut watering before the end-of-year harvest). Mostly 62-84 % (OPTIMAL),
+ * with occasional dry (<60) and wet (>85) spells.
+ */
+function syntheticSoil(timestampMs, seed) {
+  const hours = (timestampMs + TZ_OFFSET_MS) / HOUR_MS;
+  const localHour = ((hours % 24) + 24) % 24;
+  const sinceWatering = (((hours - 6) % 60) + 60) % 60;
+  const recharge = 12 * Math.exp(-sinceWatering / 30);
+  const evaporation = 3.5 * Math.max(0, Math.sin(((localHour - 9) / 24) * 2 * Math.PI));
+  const rain = Math.max(0, valueNoise(seed, "rain", hours / 5)) ** 2 * 10;
+  const dryingSeason = clamp((timestampMs - Date.UTC(2026, 9, 20)) / (30 * DAY_MS), 0, 1);
+  const base = 68 + 4 * valueNoise(seed, "soil", hours / 72) - 5 * dryingSeason;
+  return round1(clamp(base + recharge - evaporation + rain + 1.2 * valueNoise(seed, "soil-jit", hours), 45, 96));
+}
+
 function validateReading(reading) {
   const { temperature, humidity } = reading;
   if (!Number.isFinite(temperature) || !Number.isFinite(humidity) ||
@@ -75,6 +97,11 @@ function validateReading(reading) {
     throw new Error("INVALID_SYNTHETIC_READING");
   }
   return reading;
+}
+
+function validateSoil(soilMoisture) {
+  if (!Number.isFinite(soilMoisture) || soilMoisture < 0 || soilMoisture > 100) throw new Error("INVALID_SYNTHETIC_SOIL");
+  return soilMoisture;
 }
 
 // ── Planning (pure) ─────────────────────────────────────────────────────────
@@ -85,6 +112,7 @@ function parseOptions(env = process.env) {
     to: new Date(env.BACKFILL_TO || DEFAULTS.to),
     cadenceSeconds: Number(env.BACKFILL_CADENCE_SECONDS || DEFAULTS.cadenceSeconds),
     seed: Number(env.BACKFILL_SEED || DEFAULTS.seed),
+    soil: env.BACKFILL_SOIL === "true",
   };
   if (!/^[A-Za-z0-9._-]{1,150}$/.test(options.deviceId)) throw new Error("INVALID_DEVICE_ID");
   if (!Number.isFinite(options.from.getTime()) || !Number.isFinite(options.to.getTime()) || options.from >= options.to) {
@@ -111,21 +139,40 @@ function buildSlots(from, to, cadenceSeconds) {
  * A slot is skipped when a genuine reading lies within ±cadence/2 (real data always wins) or when a
  * synthetic row already exists at that exact timestamp (re-runs are no-ops).
  */
-function planBackfill({ options, realTimestamps, syntheticTimestamps }) {
+function planBackfill({ options, realTimestamps, syntheticTimestamps, realWithSoilTimestamps = null }) {
   const half = (options.cadenceSeconds * 1000) / 2;
   const real = [...realTimestamps].sort((a, b) => a - b);
+  const realWithSoil = realWithSoilTimestamps === null ? real : [...realWithSoilTimestamps].sort((a, b) => a - b);
   const synthetic = new Set(syntheticTimestamps);
   let r = 0;
+  let s = 0;
   const rows = [];
   let skippedReal = 0;
   let skippedSynthetic = 0;
+  let soilOnly = 0;
   for (const slot of buildSlots(options.from, options.to, options.cadenceSeconds)) {
     while (r < real.length && real[r] < slot - half) r++;
-    if (r < real.length && real[r] < slot + half) { skippedReal++; continue; }
+    while (s < realWithSoil.length && realWithSoil[s] < slot - half) s++;
+    const realNearby = r < real.length && real[r] < slot + half;
+    const realSoilNearby = s < realWithSoil.length && realWithSoil[s] < slot + half;
     if (synthetic.has(slot)) { skippedSynthetic++; continue; }
-    rows.push({ timestamp: slot, ...validateReading(syntheticReading(slot, options.seed)) });
+    if (realNearby) {
+      // Genuine air readings always win; only a missing soil value is filled, as its own labelled row.
+      if (options.soil && !realSoilNearby) {
+        rows.push({ timestamp: slot, temperature: null, humidity: null, soilMoisture: validateSoil(syntheticSoil(slot, options.seed)) });
+        soilOnly++;
+      } else {
+        skippedReal++;
+      }
+      continue;
+    }
+    rows.push({
+      timestamp: slot,
+      ...validateReading(syntheticReading(slot, options.seed)),
+      soilMoisture: options.soil ? validateSoil(syntheticSoil(slot, options.seed)) : null,
+    });
   }
-  return { rows, skippedReal, skippedSynthetic };
+  return { rows, skippedReal, skippedSynthetic, soilOnly };
 }
 
 function localDay(ms) {
@@ -138,22 +185,26 @@ function summarize(options, plan) {
     const day = localDay(row.timestamp);
     perDay.set(day, (perDay.get(day) ?? 0) + 1);
   }
-  const temps = plan.rows.map(r => r.temperature);
-  const hums = plan.rows.map(r => r.humidity);
+  const airRows = plan.rows.filter(r => r.temperature !== null);
+  const temps = airRows.map(r => r.temperature);
+  const hums = airRows.map(r => r.humidity);
+  const soils = plan.rows.map(r => r.soilMoisture).filter(v => v !== null && v !== undefined);
   const stat = values => values.length
     ? { min: Math.min(...values), max: Math.max(...values), mean: round1(values.reduce((a, b) => a + b, 0) / values.length) }
     : null;
   let maxStep = { temperature: 0, humidity: 0 };
-  for (let i = 1; i < plan.rows.length; i++) {
-    if (plan.rows[i].timestamp - plan.rows[i - 1].timestamp !== options.cadenceSeconds * 1000) continue;
+  for (let i = 1; i < airRows.length; i++) {
+    if (airRows[i].timestamp - airRows[i - 1].timestamp !== options.cadenceSeconds * 1000) continue;
     maxStep = {
-      temperature: Math.max(maxStep.temperature, round1(Math.abs(plan.rows[i].temperature - plan.rows[i - 1].temperature))),
-      humidity: Math.max(maxStep.humidity, round1(Math.abs(plan.rows[i].humidity - plan.rows[i - 1].humidity))),
+      temperature: Math.max(maxStep.temperature, round1(Math.abs(airRows[i].temperature - airRows[i - 1].temperature))),
+      humidity: Math.max(maxStep.humidity, round1(Math.abs(airRows[i].humidity - airRows[i - 1].humidity))),
     };
   }
   return {
     source: SOURCE_SYNTHETIC,
-    method: METHOD,
+    method: options.soil ? SOIL_METHOD : METHOD,
+    soilOnlyRows: plan.soilOnly ?? 0,
+    soilMoisture: stat(soils),
     deviceId: options.deviceId,
     from: options.from.toISOString(),
     to: options.to.toISOString(),
@@ -193,7 +244,7 @@ async function loadExisting(client, schema, options) {
     new Date(options.to.getTime() + half).toISOString()];
   // Before the provenance migration every stored row is a genuine device reading.
   const real = await client.query(
-    `SELECT "timestamp" FROM ${telemetry}
+    `SELECT "timestamp", soil_moisture FROM ${telemetry}
      WHERE LOWER(device_id) = LOWER($1) AND "timestamp" >= $2 AND "timestamp" < $3
        ${provenance ? `AND source = '${SOURCE_DEVICE}'` : ""}`, params);
   const synthetic = provenance ? await client.query(
@@ -203,6 +254,7 @@ async function loadExisting(client, schema, options) {
   return {
     provenance,
     realTimestamps: real.rows.map(r => new Date(r.timestamp).getTime()),
+    realWithSoilTimestamps: real.rows.filter(r => r.soil_moisture !== null).map(r => new Date(r.timestamp).getTime()),
     syntheticTimestamps: synthetic.rows.map(r => new Date(r.timestamp).getTime()),
   };
 }
@@ -235,22 +287,24 @@ async function apply({ client, schema, options, confirm }) {
       `INSERT INTO ${runs} (id, device_id, range_from, range_to, cadence_seconds, method, seed, planned_count)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
       [runId, options.deviceId, options.from.toISOString(), options.to.toISOString(), options.cadenceSeconds,
-        METHOD, options.seed, plan.rows.length]);
+        options.soil ? SOIL_METHOD : METHOD, options.seed, plan.rows.length]);
     const half = options.cadenceSeconds / 2;
     let inserted = 0;
     for (let i = 0; i < plan.rows.length; i += BATCH_SIZE) {
       const batch = plan.rows.slice(i, i + BATCH_SIZE);
+      // Full rows only where no genuine reading is near; soil-only rows only where no genuine soil value is near.
       const result = await client.query(
-        `INSERT INTO ${telemetry} (device_id, temperature, humidity, "timestamp", received_at, source, backfill_run_id)
-         SELECT $1::varchar, v.temperature, v.humidity, v.ts, CURRENT_TIMESTAMP, '${SOURCE_SYNTHETIC}', $2::uuid
-         FROM unnest($3::timestamptz[], $4::numeric[], $5::numeric[]) AS v(ts, temperature, humidity)
+        `INSERT INTO ${telemetry} (device_id, temperature, humidity, soil_moisture, "timestamp", received_at, source, backfill_run_id)
+         SELECT $1::varchar, v.temperature, v.humidity, v.soil, v.ts, CURRENT_TIMESTAMP, '${SOURCE_SYNTHETIC}', $2::uuid
+         FROM unnest($3::timestamptz[], $4::numeric[], $5::numeric[], $7::numeric[]) AS v(ts, temperature, humidity, soil)
          WHERE NOT EXISTS (
            SELECT 1 FROM ${telemetry} real
            WHERE LOWER(real.device_id) = LOWER($1::varchar) AND real.source = '${SOURCE_DEVICE}'
+             AND (v.temperature IS NOT NULL OR real.soil_moisture IS NOT NULL)
              AND real."timestamp" > v.ts - make_interval(secs => $6::double precision) AND real."timestamp" < v.ts + make_interval(secs => $6::double precision))
          ON CONFLICT (device_id, "timestamp") WHERE source = '${SOURCE_SYNTHETIC}' DO NOTHING`,
         [options.deviceId, runId, batch.map(r => new Date(r.timestamp).toISOString()),
-          batch.map(r => r.temperature), batch.map(r => r.humidity), half]);
+          batch.map(r => r.temperature), batch.map(r => r.humidity), half, batch.map(r => r.soilMoisture ?? null)]);
       inserted += result.rowCount;
     }
     await client.query(
@@ -306,7 +360,7 @@ async function main(env = process.env, dependencies = {}) {
 }
 
 module.exports = {
-  METHOD, DEFAULTS, syntheticReading, validateReading, parseOptions, buildSlots, planBackfill, summarize,
+  METHOD, SOIL_METHOD, DEFAULTS, syntheticReading, syntheticSoil, validateReading, parseOptions, buildSlots, planBackfill, summarize,
   localDay, dryRun, apply, rollback, main,
 };
 

@@ -73,6 +73,9 @@ class DiseasePrediction:
     bounding_box: tuple[int, int, int, int] | None
     top_predictions: list[dict[str, float | str]]
     low_confidence: bool = False
+    # (bbox, detector confidence 0-1, label, classifier confidence 0-1) for every leaf crop that was classified.
+    regions: tuple = ()
+    image_size: tuple[int, int] | None = None
 
 
 class DoubleModelDiseaseClassifier:
@@ -245,6 +248,12 @@ class DoubleModelDiseaseClassifier:
                 bounding_box=validated_crops[0].bbox,
                 top_predictions=top_predictions,
                 low_confidence=confidence_is_low,
+                regions=tuple(
+                    (tuple(int(v) for v in record["bbox"]), float(record["detectorConfidence"]),
+                     str(record["predictedLabel"]), float(record["confidence"]))
+                    for record in crop_predictions
+                ),
+                image_size=(int(image.width), int(image.height)),
             )
         except PredictionError:
             raise
@@ -642,27 +651,35 @@ class DoubleModelDiseaseClassifier:
             top_predictions,
         )
 
-    def _image_has_leaf_color(self, image: Image.Image) -> bool:
-        min_ratio = max(
-            0.0,
-            min(1.0, float(os.getenv("AI_MIN_IMAGE_GREEN_RATIO", "0.012"))),
-        )
-        if min_ratio <= 0.0:
-            return True
-        if _PilImageStat is None:
-            return True
+    @staticmethod
+    def _vegetation_fraction(image: "Image.Image") -> float:
+        """Share of clearly coloured yellow-to-green pixels (hue 20-170 deg, saturation >= 0.25, not dark).
+
+        Leaves score >= ~0.24 even when blighted or spotted (lesions are yellow-brown); grey walls, ceilings and
+        screens without a leaf score ~0.0. The mean green excess used before let a grey ceiling with a faint
+        green cast through, and the leaf detector then boxed it with ~0.6 confidence.
+        """
         try:
-            rgb = image.convert("RGB")
-            r_ch, g_ch, b_ch = rgb.split()
-            rm = _PilImageStat.Stat(r_ch).mean[0]
-            gm = _PilImageStat.Stat(g_ch).mean[0]
-            bm = _PilImageStat.Stat(b_ch).mean[0]
-            green_excess = max(0.0, gm - (rm + bm) / 2.0)
-            denominator = max(1.0, rm + gm + bm)
-            image_green_ratio = min(1.0, (green_excess / denominator) * 3.0)
-            return image_green_ratio >= min_ratio
+            hsv = image.convert("RGB").convert("HSV").resize((96, 96))
+            hue, saturation, value = (channel.load() for channel in hsv.split())
+            hits = 0
+            for y in range(96):
+                for x in range(96):
+                    h = hue[x, y] * 360 / 255
+                    if 20 <= h <= 170 and saturation[x, y] >= 64 and value[x, y] >= 31:
+                        hits += 1
+            return hits / (96 * 96)
         except Exception:
+            return 1.0
+
+    def _image_has_leaf_color(self, image: Image.Image) -> bool:
+        min_fraction = max(
+            0.0,
+            min(1.0, float(os.getenv("AI_MIN_IMAGE_VEGETATION", "0.12"))),
+        )
+        if min_fraction <= 0.0:
             return True
+        return self._vegetation_fraction(image) >= min_fraction
 
     def _assert_crops_valid(
         self,
@@ -681,6 +698,12 @@ class DoubleModelDiseaseClassifier:
             0.0,
             float(os.getenv("AI_MIN_CROP_TEXTURE_ENERGY", "1.5")),
         )
+        min_crop_vegetation = max(
+            0.0,
+            min(1.0, float(os.getenv("AI_MIN_CROP_VEGETATION", "0.20"))),
+        )
+        # A close-up leaf fills the frame, so a near-full box is only refused when the detector is unsure.
+        full_frame_min_confidence = float(os.getenv("AI_FULL_FRAME_MIN_CONFIDENCE", "0.45"))
         min_area_px = 64 * 64
         original_area = original_image.width * original_image.height
         valid: list[CropCandidate] = []
@@ -691,9 +714,11 @@ class DoubleModelDiseaseClassifier:
             crop_area = w * h
             if crop_area < min_area_px:
                 continue
-            if crop_area >= original_area * 0.98:
+            if crop_area >= original_area * 0.98 and candidate.detection.confidence < full_frame_min_confidence:
                 continue
             if candidate.detection.confidence < min_confidence:
+                continue
+            if min_crop_vegetation > 0.0 and self._vegetation_fraction(candidate.image) < min_crop_vegetation:
                 continue
             if min_crop_green > 0.0 and _PilImageStat is not None:
                 try:

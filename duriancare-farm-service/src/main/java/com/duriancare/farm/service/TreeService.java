@@ -243,17 +243,21 @@ public class TreeService {
         List<DurianTree> activeTrees = treeRepository.findByFarmZoneIdAndStatus(zoneId, TreeStatus.ACTIVE);
         long totalTrees = activeTrees.size();
 
+        // The rate is over assessed trees only, so a healthy tree that was never diagnosed must not count as safe
+        // (it pushed the rate above 100 %). Each tree's diagnosis count is read once.
+        java.util.Set<String> assessedIds = activeTrees.stream()
+                .filter(t -> diagnosisRepository.countByTreeId(t.id()) > 0)
+                .map(DurianTree::id)
+                .collect(java.util.stream.Collectors.toSet());
         long safeTrees = activeTrees.stream()
-                .filter(t -> t.healthStatus() == TreeHealthStatus.HEALTHY)
+                .filter(t -> assessedIds.contains(t.id()) && t.healthStatus() == TreeHealthStatus.HEALTHY)
                 .count();
         long attentionTrees = activeTrees.stream()
                 .filter(t -> t.healthStatus() == TreeHealthStatus.DISEASED
                         || t.healthStatus() == TreeHealthStatus.TREATING
                         || t.healthStatus() == TreeHealthStatus.SUSPECTED)
                 .count();
-        long assessedTrees = activeTrees.stream()
-                .filter(t -> diagnosisRepository.countByTreeId(t.id()) > 0)
-                .count();
+        long assessedTrees = assessedIds.size();
         long notAssessedTrees = totalTrees - assessedTrees;
 
         Double safetyRate = assessedTrees > 0 ? (safeTrees * 100.0 / assessedTrees) : null;
