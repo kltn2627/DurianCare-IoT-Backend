@@ -11,6 +11,9 @@ The IoT directory is part of DurianCare-IoT-Backend, not a separate Git reposito
   discovery. SIGINT/SIGTERM stop UDP/timers and drain accepted writes before HTTP/DB shutdown.
 - Beacon binds UDP 4210 and immediately sends DURIANCARE_SERVER:http://<selected-ip>:<http-port>
   to 255.255.255.255:4210, then every 3000 ms, with setBroadcast(true). One timer per lifecycle.
+  It now sends the versioned v1 JSON announcement first, then the legacy line. In the Docker
+  runtime this in-service beacon stays degraded; the sensor beacon runs on the host — see
+  IOT_SENSOR_CONNECTIVITY.md (`npm run discovery:beacon`).
 - Listener binds UDP 4211. Duplicate start/stop and stop during pending bind are safe. Socket failures
   degrade discovery without taking down HTTP. Logs contain no raw packets, keys, SQL errors or secrets.
 - LAN selection filters internal/loopback/IPv6 and virtual Docker/WSL/VPN names, ranks recognized

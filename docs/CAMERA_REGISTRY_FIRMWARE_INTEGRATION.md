@@ -158,8 +158,7 @@ constraint. Use a single scheduler instance or separately design leadership befo
 
 ## Firmware 2.0.0 (Arduino `Documents/Arduino/CameraWebServer`)
 
-- `camera_registry_config.h`: `CAMERA_ID`, `BACKEND_HOST`/`BACKEND_PORT` (direct IoT port 3001),
-  registry paths, NTP servers, minimum valid epoch, timeouts and backoff limits. No secrets.
+- `camera_registry_config.h`: `CAMERA_ID`, discovery settings (UDP 4210), registry paths, NTP servers, minimum valid epoch, timeouts and backoff limits. No secrets.
 - `camera_secrets.h` (local only, never share) / `camera_secrets.example.h`: Wi-Fi and
   `CAMERA_DEVICE_KEY`. A `static_assert` refuses to compile with a key shorter than 32 characters.
 - Sends `cameraId`, `ipAddress`, `port`, `protocol`, `announcedAt` (UTC epoch ms from
@@ -169,7 +168,13 @@ constraint. Use a single scheduler instance or separately design leadership befo
   when <= 1 KB and sanitized. Status-specific handling: 400/409 -> resync clock; 401/403/404 ->
   slow retry with operator message; 503/transport -> jittered exponential backoff 5 s..120 s.
 - Wi-Fi auto-reconnect, IP change detection (re-register immediately), subnet mismatch warning
-  for a stale `BACKEND_HOST`. No silent fallback address.
+  for the discovered server. No silent fallback address.
+- Since 2.1.0 the backend address is not hardcoded: the firmware listens on UDP 4210 for the v1
+  announcement from `npm run discovery:beacon` (same contract and validation as the sensor sketch,
+  see `IOT_SENSOR_CONNECTIVITY.md`) and uses only its `ip`/`port`; `path` is the sensor path and is
+  ignored. Serial states: `SERVER_NOT_DISCOVERED` (every 10 s, no registry/time calls),
+  `SERVER_DISCOVERED`, `SERVER_CHANGED` (re-register at once), `ENDPOINT_STALE` (3 transport failures
+  with no beacon for 30 s). Discovery restarts on every Wi-Fi reconnect. HMAC/`X-Camera-Key` unchanged.
 - `/capture`: frame must start with FFD8 and end with FFD9; one retry; rejected frames are
   returned with `esp_camera_fb_return`.
 - Contract pinned by `duriancare-iot-service/test/firmware-contract.test.js`.

@@ -20,6 +20,18 @@ class BoundingBox(CamelModel):
     bottom: int
 
 
+class LeafRegion(CamelModel):
+    """One leaf the YOLOv11 detector cut out of the photo, in original-image pixels, with its own diagnosis."""
+
+    left: int
+    top: int
+    right: int
+    bottom: int
+    detector_confidence: float = Field(alias="detectorConfidence")
+    label: str
+    confidence: float
+
+
 class StoredImageInfo(CamelModel):
     object_key: str
     url: str
@@ -43,6 +55,9 @@ class PredictionData(CamelModel):
     device_id: str | None = None
     used_detection_crop: bool
     bounding_box: BoundingBox | None = None
+    leaf_regions: list[LeafRegion] = Field(default_factory=list, alias="leafRegions")
+    image_width: int | None = Field(default=None, alias="imageWidth")
+    image_height: int | None = Field(default=None, alias="imageHeight")
     image: StoredImageInfo | None = None
     recommendation: DiseaseRecommendation | None = None
     decision_support: DecisionSupport | None = Field(

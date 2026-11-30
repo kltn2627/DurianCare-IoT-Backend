@@ -21,6 +21,7 @@ from starlette.datastructures import Headers
 
 from app.schemas.prediction import (
     BoundingBox,
+    LeafRegion,
     PredictionAlternative,
     PredictionData,
     PredictionHistoryImage,
@@ -240,6 +241,17 @@ async def execute_prediction(
                 if prediction.bounding_box is not None
                 else None
             ),
+            leaf_regions=[
+                LeafRegion(
+                    left=region[0][0], top=region[0][1], right=region[0][2], bottom=region[0][3],
+                    detector_confidence=round(float(region[1]) * 100.0, 1),
+                    label=region[2],
+                    confidence=round(float(region[3]) * 100.0, 1),
+                )
+                for region in getattr(prediction, "regions", ())
+            ],
+            image_width=(prediction.image_size or (None, None))[0],
+            image_height=(prediction.image_size or (None, None))[1],
             image=(
                 StoredImageInfo(
                     object_key=stored_image.object_key,

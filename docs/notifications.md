@@ -22,6 +22,10 @@ The client never sends a recipient ID for inbox mutations. The current user is r
 - A notification not owned by the current user is not returned by the scoped repository query.
 
 This preserves the ownership rule while keeping unread counts synchronized by refreshing inbox data after successful mutations.
+## Push (FCM)
+
+Every stored notification is also handed to FCM when `FCM_ENABLED=true`; the inbox does not depend on it. Device registration is `/api/v1/notification/device-tokens`. See `FCM_INTEGRATION_REPORT.md`, `FCM_API_MOBILE.md`, `FCM_SETUP_GUIDE.md` and `FCM_TESTING_GUIDE.md`.
+
 # Master Acceptance Addendum - 2026-10-15
 
 Auth-event malformed input logs no longer include raw event payloads or provider exception details.
