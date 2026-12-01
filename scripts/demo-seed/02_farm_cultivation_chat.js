@@ -121,15 +121,15 @@ for (const zoneId of Object.keys(ZONES)) {
   const z = ZONES[zoneId];
   trees[zoneId].forEach((tree, i) => {
     const base25 = Math.max(8, z.fruits2025 + between(-9, 9));
-    yieldDocs.push({ _id: `demo26-yo-${tree._id}-2025`, treeId: tree._id, farmId: FARM, zoneId, seasonId: z.season2025, fruitCount: base25,
+    yieldDocs.push({ _id: `demo26-yo-${tree._id}-2025`, treeId: String(tree._id), farmId: FARM, zoneId, seasonId: z.season2025, fruitCount: base25,
       averageFruitWeightKgOverride: null, observedAt: vn("2025-11-20", 8, i % 50), recordedBy: FARMER, note: "Đếm trái trước thu hoạch",
       createdAt: vn("2025-11-20", 17), updatedAt: vn("2025-11-20", 17), _class: "com.duriancare.cultivation.domain.TreeYieldObservation" });
     const oct = Math.max(10, z.fruits2026 + between(-8, 10));
     const nov = Math.max(8, oct - between(0, 4)); // a few fruits drop or are thinned between counts
-    yieldDocs.push({ _id: `demo26-yo-${tree._id}-2026-10`, treeId: tree._id, farmId: FARM, zoneId, seasonId: z.season, fruitCount: oct,
+    yieldDocs.push({ _id: `demo26-yo-${tree._id}-2026-10`, treeId: String(tree._id), farmId: FARM, zoneId, seasonId: z.season, fruitCount: oct,
       averageFruitWeightKgOverride: null, observedAt: vn("2026-10-12", 8, i % 50), recordedBy: FARMER, note: "Đếm trái lần 1 sau bao trái",
       createdAt: vn("2026-10-12", 17), updatedAt: vn("2026-10-12", 17), _class: "com.duriancare.cultivation.domain.TreeYieldObservation" });
-    yieldDocs.push({ _id: `demo26-yo-${tree._id}-2026-11`, treeId: tree._id, farmId: FARM, zoneId, seasonId: z.season, fruitCount: nov,
+    yieldDocs.push({ _id: `demo26-yo-${tree._id}-2026-11`, treeId: String(tree._id), farmId: FARM, zoneId, seasonId: z.season, fruitCount: nov,
       averageFruitWeightKgOverride: tree.variety === "Musang King" ? NumberDecimal("2.4") : null, observedAt: vn("2026-11-18", 8, i % 50), recordedBy: FARMER,
       note: nov < oct ? "Tỉa bớt trái méo, rụng sinh lý" : "Trái phát triển đều", createdAt: vn("2026-11-18", 17), updatedAt: vn("2026-11-18", 17),
       _class: "com.duriancare.cultivation.domain.TreeYieldObservation" });

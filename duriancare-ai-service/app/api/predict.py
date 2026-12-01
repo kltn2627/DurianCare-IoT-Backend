@@ -102,7 +102,11 @@ async def read_image(
     image: UploadFile,
     max_image_size_bytes: int,
 ) -> tuple[Image.Image, bytes]:
-    if not image.content_type or not image.content_type.startswith("image/"):
+    # Some clients (and the mobile picker for .webp) send a generic type; the bytes are still
+    # verified by decode_image below, so only clearly non-image types are rejected up front.
+    content_type = (image.content_type or "").lower()
+    generic = content_type in {"", "application/octet-stream", "binary/octet-stream"}
+    if not generic and not content_type.startswith("image/"):
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             detail="An image file is required",
