@@ -53,7 +53,8 @@ async def ask_question(
 
 
 @router.post("/sensor-analysis", response_model=SensorAnalysisResponse, response_model_by_alias=True)
-async def analyze_sensor_chart(payload: SensorAnalysisRequest) -> SensorAnalysisResponse:
-    """AI reading of the sensor chart currently on screen (works without the RAG index)."""
-    data = await run_in_threadpool(analyze_sensors, settings, payload)
+async def analyze_sensor_chart(payload: SensorAnalysisRequest, request: Request) -> SensorAnalysisResponse:
+    """AI reading of the sensor chart on screen, grounded on the RAG knowledge base when it is ready."""
+    rag_service = getattr(request.app.state, "rag_service", None)
+    data = await run_in_threadpool(analyze_sensors, settings, payload, rag_service)
     return SensorAnalysisResponse(status="success", data=data)

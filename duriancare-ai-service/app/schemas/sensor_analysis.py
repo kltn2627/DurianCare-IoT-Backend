@@ -37,6 +37,7 @@ class SensorAnalysisData(_Camel):
     findings: list[str]
     recommendations: list[str]
     generated_by: Literal["gemini", "rules"]
+    sources: list[str] = []
 
 
 class SensorAnalysisResponse(_Camel):
