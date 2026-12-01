@@ -87,7 +87,9 @@ function registerReadApi(app, dependencies) {
           latest.soil_status,
           latest.dht_status,
           latest."timestamp" AS latest_timestamp,
-          latest.received_at AS latest_received_at
+          latest.received_at AS latest_received_at,
+          est.soil_moisture AS est_soil_moisture,
+          est."timestamp" AS est_soil_at
         FROM ${devicesTable} d
         LEFT JOIN LATERAL (
           SELECT id, temperature, humidity, light, soil_moisture, "timestamp", received_at, soil_raw, soil_status, dht_status
@@ -96,6 +98,14 @@ function registerReadApi(app, dependencies) {
           ORDER BY "timestamp" DESC, received_at DESC
           LIMIT 1
         ) latest ON TRUE
+        LEFT JOIN LATERAL (
+          SELECT soil_moisture, "timestamp"
+          FROM ${telemetryTable}
+          WHERE LOWER(device_id) = LOWER(d.device_uid) AND source = 'SYNTHETIC_BACKFILL'
+            AND soil_moisture IS NOT NULL
+          ORDER BY "timestamp" DESC
+          LIMIT 1
+        ) est ON TRUE
         WHERE d.status <> 'DELETED'
           AND d.provisioning_status = 'CLAIMED'
           AND d.farm_id IS NOT NULL
@@ -628,6 +638,10 @@ async function latestValuesByMetric(pool, telemetryTable, deviceUid) {
   const result = await pool.query(
     `SELECT ${pick("temperature")} AS temperature, ${pick("humidity")} AS humidity,
             ${pick("soil_moisture")} AS soil_moisture, ${pick("light")} AS light,
+            (SELECT json_build_object('value', soil_moisture, 'measuredAt', "timestamp")
+               FROM ${telemetryTable}
+               WHERE LOWER(device_id) = LOWER($1) AND source = 'SYNTHETIC_BACKFILL' AND soil_moisture IS NOT NULL
+               ORDER BY "timestamp" DESC LIMIT 1) AS soil_estimated,
             (SELECT json_build_object('status', soil_status, 'raw', soil_raw, 'measuredAt', "timestamp")
                FROM ${telemetryTable}
                WHERE LOWER(device_id) = LOWER($1) AND source = 'DEVICE' AND soil_status IS NOT NULL
@@ -652,6 +666,9 @@ async function latestValuesByMetric(pool, telemetryTable, deviceUid) {
     humidity: metric(row.humidity, "%"),
     soilMoisture,
     soilSensor,
+    // Only when no measured value is current: a labelled simulated value (source SYNTHETIC_BACKFILL).
+    soilMoistureEstimated: soilMoisture ? null
+      : estimatedSoil(row.soil_estimated?.value, row.soil_estimated?.measuredAt),
     light: metric(row.light, "raw")
   };
 }
@@ -836,7 +853,9 @@ function toDeviceResponse(row, healthConfig) {
           temperature: row.temperature,
           timestamp: row.latest_timestamp
         })
-      : null
+      : null,
+    // Labelled simulated soil moisture (live demo fill) shown only while the probe gives no valid value.
+    estimatedSoilMoisture: estimatedSoil(row.est_soil_moisture, row.est_soil_at)
   };
 }
 
@@ -955,6 +974,13 @@ function toTelemetryResponse(row) {
       temperature: "°C"
     }
   };
+}
+
+function estimatedSoil(value, measuredAt) {
+  const number = numberOrNull(value);
+  if (number === null) return null;
+  return { value: number, unit: "%", measuredAt: toIsoOrNull(measuredAt), source: "SYNTHETIC_BACKFILL",
+    status: telemetryStatusFromSoil(number) };
 }
 
 function telemetryStatusFromSoil(soilMoisture) {

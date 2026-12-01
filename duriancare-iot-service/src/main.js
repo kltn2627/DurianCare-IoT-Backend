@@ -32,6 +32,7 @@ const {
 const { connectWithRetry } = require("./kafkaConnect");
 const { recordDeviceSeen, httpTelemetryEvent } = require("./telemetryRegistry");
 const { ensureTelemetryProvenanceSchema } = require("./telemetryProvenance");
+const { startLiveSoilFill } = require("./liveSoilFill");
 const { applySensorQuality, ensureSensorQualitySchema, hasDiagnosis, parseSensorQuality } = require("./sensorQuality");
 const { TOKEN_HEADER, authenticateSensor, ensureDeviceAuthSchema } = require("./devices/deviceAuth");
 const { measurementRangeError, parseOptionalRssi } = require("./sensorRanges");
@@ -87,6 +88,7 @@ let mqttClient;
 let kafkaProducerReady = false;
 let kafkaConnector;
 let offlineWatchdogScheduler;
+let liveSoilFill;
 let httpServer;
 let udpDiscovery;
 let shuttingDown = false;
@@ -659,6 +661,11 @@ async function start() {
     retryNotifications
   });
 
+  // Demo aid: labelled simulated soil moisture while a device's soil probe gives no valid value.
+  if (process.env.IOT_LIVE_SOIL_FILL !== "false") {
+    liveSoilFill = startLiveSoilFill(pool, { schema: postgresSchema, devicesTable });
+  }
+
   await loadCameraSchedules({
     pool,
     schema:        postgresSchema,
@@ -715,6 +722,7 @@ async function shutdown(exitCode = 0) {
   kafkaConnector?.stop();
   cameraOfflineTask?.stop();
   offlineWatchdogScheduler?.stop();
+  liveSoilFill?.stop();
   const scheduledDrain = stopCameraSchedules();
   const discoveryDrain = udpDiscovery?.stopUdpDiscovery();
   const mqttDrain = mqttClient ? new Promise(resolve => mqttClient.end(false, {}, resolve)) : Promise.resolve();
@@ -725,7 +733,7 @@ async function shutdown(exitCode = 0) {
     });
   }
   await Promise.allSettled([scheduledDrain, discoveryDrain, mqttDrain,
-    backgroundWork.drain(), offlineWatchdogScheduler?.drain?.()]);
+    backgroundWork.drain(), offlineWatchdogScheduler?.drain?.(), liveSoilFill?.drain()]);
   await drainCaptures();
   await producer.disconnect().catch(() => {});
   await pool.end();

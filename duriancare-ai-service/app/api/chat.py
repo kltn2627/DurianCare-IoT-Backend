@@ -1,8 +1,11 @@
 from fastapi import APIRouter, HTTPException, Request, status
 from starlette.concurrency import run_in_threadpool
 
+from app.core.config import settings
 from app.schemas.chat import ChatAnswerData, ChatAnswerResponse, ChatQuestion
+from app.schemas.sensor_analysis import SensorAnalysisRequest, SensorAnalysisResponse
 from app.services.rag_service import RagQueryError, RagService
+from app.services.sensor_analysis import analyze_sensors
 
 router = APIRouter(prefix="/api/v1/chat", tags=["Agricultural RAG Chat"])
 
@@ -47,3 +50,11 @@ async def ask_question(
         status="success",
         data=ChatAnswerData(answer=answer, sources=sources),
     )
+
+
+@router.post("/sensor-analysis", response_model=SensorAnalysisResponse, response_model_by_alias=True)
+async def analyze_sensor_chart(payload: SensorAnalysisRequest, request: Request) -> SensorAnalysisResponse:
+    """AI reading of the sensor chart on screen, grounded on the RAG knowledge base when it is ready."""
+    rag_service = getattr(request.app.state, "rag_service", None)
+    data = await run_in_threadpool(analyze_sensors, settings, payload, rag_service)
+    return SensorAnalysisResponse(status="success", data=data)
