@@ -102,7 +102,7 @@ function registerReadApi(app, dependencies) {
           SELECT soil_moisture, "timestamp"
           FROM ${telemetryTable}
           WHERE LOWER(device_id) = LOWER(d.device_uid) AND source = 'SYNTHETIC_BACKFILL'
-            AND soil_moisture IS NOT NULL AND "timestamp" > NOW() - INTERVAL '15 minutes'
+            AND soil_moisture IS NOT NULL
           ORDER BY "timestamp" DESC
           LIMIT 1
         ) est ON TRUE
@@ -641,7 +641,6 @@ async function latestValuesByMetric(pool, telemetryTable, deviceUid) {
             (SELECT json_build_object('value', soil_moisture, 'measuredAt', "timestamp")
                FROM ${telemetryTable}
                WHERE LOWER(device_id) = LOWER($1) AND source = 'SYNTHETIC_BACKFILL' AND soil_moisture IS NOT NULL
-                 AND "timestamp" > NOW() - INTERVAL '15 minutes'
                ORDER BY "timestamp" DESC LIMIT 1) AS soil_estimated,
             (SELECT json_build_object('status', soil_status, 'raw', soil_raw, 'measuredAt', "timestamp")
                FROM ${telemetryTable}
