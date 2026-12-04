@@ -95,8 +95,10 @@ class FcmPushGatewayTest {
                         .setHttpTransport(transport)
                         .build(),
                 "test-" + UUID.randomUUID());
-        return new FcmPushGateway(FirebaseMessaging.getInstance(app), properties());
+        return new FcmPushGateway(FirebaseMessaging.getInstance(app), properties(), webAppBaseUrl);
     }
+
+    private String webAppBaseUrl = "";
 
     @AfterEach
     void tearDown() {
@@ -142,6 +144,30 @@ class FcmPushGatewayTest {
                 .contains("\"channel_id\":\"duriancare-alerts\"")
                 .contains("\"priority\":\"high\"")
                 .contains("\"ttl\":\"3600s\"");
+    }
+
+    @Test
+    void sendsABrowserNotificationThatOpensTheWebAppOverHttps() {
+        webAppBaseUrl = "https://app.duriancare.io.vn/";
+        FcmPushGateway gateway = gateway(token -> fcmOk());
+
+        gateway.send(MESSAGE, List.of("tok-ok"));
+
+        assertThat(requestBodies.get(0))
+                .contains("\"webpush\"")
+                .contains("\"icon\":\"/icon.png\"")
+                .contains("\"TTL\":\"3600\"")
+                .contains("\"link\":\"https://app.duriancare.io.vn/dashboard/client\"");
+    }
+
+    @Test
+    void leavesTheBrowserLinkOutForAPlainHttpOrigin() {
+        webAppBaseUrl = "http://localhost:3000";
+        FcmPushGateway gateway = gateway(token -> fcmOk());
+
+        gateway.send(MESSAGE, List.of("tok-ok"));
+
+        assertThat(requestBodies.get(0)).contains("\"webpush\"").doesNotContain("\"link\"");
     }
 
     @Test

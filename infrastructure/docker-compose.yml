@@ -505,6 +505,8 @@ services:
       FIREBASE_CREDENTIALS_FILE: ${FIREBASE_CREDENTIALS_FILE:-}
       FIREBASE_CREDENTIALS_BASE64: ${FIREBASE_CREDENTIALS_BASE64:-}
       FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
+      # Web client origin: browser push opens targetUrl there (https only; empty = service worker decides).
+      WEB_APP_BASE_URL: ${WEB_APP_BASE_URL:-}
     volumes:
       # A directory, not the file itself: Docker would create a missing file source as a folder.
       - ./secrets:/run/secrets/duriancare:ro

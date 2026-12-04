@@ -109,3 +109,25 @@ Cài lên điện thoại đang bật USB debugging:
 ```bash
 adb install -r android/app/build/outputs/apk/release/app-release.apk
 ```
+
+## 6. Web push (trình duyệt)
+
+Cần mục 2 và 3 (service account cho Backend) như Android. Thêm cho Web:
+
+1. **Project settings → General → Your apps → Add app → Web (`</>`)**, đặt tên, **không** cần Firebase Hosting. Firebase hiện đoạn `firebaseConfig`.
+2. **Project settings → Cloud Messaging → Web configuration → Web Push certificates → Generate key pair**. Chép chuỗi khoá công khai (VAPID key).
+3. Điền vào `DurianCare-IoT-Web-Client/.env` (và biến môi trường Netlify khi deploy). Đây là định danh công khai của web app, không phải khoá bí mật:
+
+```env
+NEXT_PUBLIC_FIREBASE_API_KEY=<apiKey>
+NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=<authDomain>
+NEXT_PUBLIC_FIREBASE_PROJECT_ID=<projectId>
+NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=<messagingSenderId>
+NEXT_PUBLIC_FIREBASE_APP_ID=<appId>
+NEXT_PUBLIC_FIREBASE_VAPID_KEY=<VAPID key>
+```
+
+4. Khởi động lại `npm run dev` (biến `NEXT_PUBLIC_*` được nhúng lúc build). Khi đủ 6 biến, bảng chuông thông báo hiện dòng **Thông báo đẩy → Bật**; bấm để trình duyệt hỏi quyền và đăng ký token (`platform: WEB`).
+5. Khi Web chạy bằng https, đặt `WEB_APP_BASE_URL=https://<domain web>` trong `infrastructure/.env` để bấm thông báo mở đúng trang. Ở `http://localhost` không cần: service worker tự mở trang.
+
+Trình duyệt chỉ cho push trên `https://` hoặc `http://localhost`. Service worker được sinh ở `/firebase-messaging-sw.js` từ các biến trên.

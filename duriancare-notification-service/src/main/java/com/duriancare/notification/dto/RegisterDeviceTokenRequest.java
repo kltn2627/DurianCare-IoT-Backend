@@ -14,7 +14,7 @@ public record RegisterDeviceTokenRequest(
         @Pattern(regexp = "^[A-Za-z0-9_\\-]{8,128}$", message = "deviceId is invalid")
         String deviceId,
         @NotBlank(message = "platform is required")
-        @Pattern(regexp = "^ANDROID$", message = "platform must be ANDROID")
+        @Pattern(regexp = "^(ANDROID|WEB)$", message = "platform must be ANDROID or WEB")
         String platform,
         @Size(max = 32, message = "appVersion is too long")
         String appVersion) {
