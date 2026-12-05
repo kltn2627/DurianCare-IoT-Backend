@@ -134,3 +134,28 @@ Trên laptop chạy `backup.sh` tương đương bằng tay (hoặc `docker exec
 | Container bị kill (exit 137) | Hết RAM: kiểm tra `free -h`, nâng VPS hoặc giảm `-Xmx` trong `JAVA_TOOL_OPTIONS` |
 | Thiết bị báo 401 | Chưa kích hoạt bằng mã nhận (chế độ `REQUIRED`) |
 | Web đăng nhập được nhưng không có dữ liệu | Netlify chưa đổi biến và deploy lại; hoặc `CORS_ALLOWED_ORIGINS` sai domain |
+
+## 11. CI/CD trên GitHub
+
+**CI** (`.github/workflows/ci.yml`) chạy khi push lên `main`, `dev`, `duy/**` và mọi PR vào `dev`/`main`:
+
+| Job | Kiểm tra |
+|---|---|
+| Spring Boot modules | `mvn clean test` toàn bộ module Java |
+| IoT service | `npm test` (có PostgreSQL tạm cho test fixture) |
+| Chat service | type check, test bảo mật |
+| AI service | unit test Python |
+| Validate Docker Compose | compose dev, compose production (chỉ Caddy được mở cổng public), Caddyfile, cú pháp script deploy |
+| Docker build | build image IoT và chat |
+
+**CD** (`.github/workflows/deploy.yml`) tự deploy khi CI xanh trên `main`, hoặc bấm tay (*Actions → Deploy to VPS → Run workflow*, có thể chọn branch/commit). Khi chưa bật thì job bị bỏ qua, không báo đỏ.
+
+Bật CD sau khi VPS chạy được bằng tay (mục 1–4):
+
+1. Trên VPS tạo khóa SSH riêng cho GitHub: `ssh-keygen -t ed25519 -f ~/.ssh/github_deploy -N ""`, rồi `cat ~/.ssh/github_deploy.pub >> ~/.ssh/authorized_keys`.
+2. Repo GitHub → *Settings → Secrets and variables → Actions*:
+   - **Secrets**: `VPS_HOST` (IP), `VPS_USER` (ví dụ `root`), `VPS_SSH_KEY` (nội dung file `~/.ssh/github_deploy`), `VPS_PORT` nếu khác 22.
+   - **Variables**: `DEPLOY_ENABLED=true`, `API_DOMAIN=api.duriancare.io.vn`; tùy chọn `DEPLOY_PATH` (mặc định `/opt/duriancare`), `DEPLOY_BRANCH` (mặc định `main`).
+3. Trên VPS repo phải `git fetch` được (repo riêng tư: thêm deploy key chỉ đọc của VPS vào repo).
+
+Mỗi lần deploy: SSH vào VPS, checkout đúng commit vừa qua CI, chạy `infrastructure/deploy/deploy.sh --no-pull`, rồi gọi `https://<API_DOMAIN>/actuator/health` và `/iot/actuator/health` từ GitHub để xác nhận.
