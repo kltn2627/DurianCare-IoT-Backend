@@ -16,6 +16,9 @@ test("real UDP -> isolated PostgreSQL -> subsequent snapshot uses new origin wit
   skip: !process.env.DURIANCARE_CAMERA_FIXTURE_PG_URI && "explicit isolated-fixture connection required",
 }, async () => {
   const schema = "udp_fixture_" + crypto.randomUUID().replaceAll("-", "");
+  // This scenario is the LAN pull path (server fetches /capture from the announced origin); PUSH is the default.
+  const previousDelivery = process.env.CAMERA_DELIVERY_MODE;
+  process.env.CAMERA_DELIVERY_MODE = "PULL";
   const connections = new Pool({ connectionString: process.env.DURIANCARE_CAMERA_FIXTURE_PG_URI });
   const client = await connections.connect();
   const pool = { query: (...args) => client.query(...args) };
@@ -55,6 +58,8 @@ test("real UDP -> isolated PostgreSQL -> subsequent snapshot uses new origin wit
     assert.equal((await resolveCameraUrl(pool, schema, "fixture-cam")).url, `http://127.0.0.1:${upstreams[1].address().port}`);
     assert.deepEqual(Buffer.from(await (await fetch(route)).arrayBuffer()), frames[1]);
   } finally {
+    if (previousDelivery === undefined) delete process.env.CAMERA_DELIVERY_MODE;
+    else process.env.CAMERA_DELIVERY_MODE = previousDelivery;
     await discovery?.stopUdpDiscovery();
     try { sender.close(); } catch { /* It may not have been bound before a setup failure. */ }
     if (routerServer) await new Promise(resolve => routerServer.close(resolve));
