@@ -9,3 +9,6 @@ venv
 vector_store/*
 !vector_store/.gitkeep
 *.log
+
+# Local evaluation images and hard examples: not needed in the image
+datasets/hard_examples/

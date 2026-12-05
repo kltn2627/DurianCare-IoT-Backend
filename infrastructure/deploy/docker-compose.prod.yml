@@ -1,0 +1,112 @@
+# Production override for a single VPS. Used together with ../docker-compose.yml:
+#   docker compose -p duriancare -f docker-compose.yml -f deploy/docker-compose.prod.yml --env-file .env up -d --build
+# (deploy/deploy.sh runs exactly this.)
+#
+# What it changes:
+#   - Only Caddy (80/443) is reachable from the internet; every other host port is closed (!reset).
+#   - Caddy terminates HTTPS (Let's Encrypt) for API_DOMAIN and routes devices / Web / Mobile (deploy/Caddyfile).
+#   - IoT service runs in CLOUD mode (device token required, public base URL).
+#   - AI service runs from its image (no source bind mount), debug off.
+#   - Java services get a bounded heap so the stack fits an 8 GB VPS.
+# Needs Docker Compose >= 2.24 (for !reset).
+
+x-jvm: &jvm
+  JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--Xms128m -Xmx384m -XX:MaxMetaspaceSize=192m -XX:+UseSerialGC}
+
+services:
+  caddy:
+    image: caddy:2.8.4-alpine
+    container_name: duriancare-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      duriancare-gateway:
+        condition: service_healthy
+    networks:
+      - duriancare-network
+
+  postgres:
+    ports: !reset []
+  mongodb:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  elasticsearch:
+    ports: !reset []
+  kafka:
+    ports: !reset []
+  emqx:
+    # MQTT stays on the private network; internet devices send over HTTPS (docs/IOT_MQTT.md, "Triển khai cloud").
+    # Dashboard only on the VPS loopback: open it with  ssh -L 18083:127.0.0.1:18083 root@<VPS>
+    ports: !override
+      - "127.0.0.1:18083:18083"
+  discovery-server:
+    ports: !reset []
+    environment: *jvm
+  config-server:
+    ports: !reset []
+    environment: *jvm
+  duriancare-auth-service:
+    ports: !reset []
+    environment: *jvm
+  duriancare-farm-service:
+    ports: !reset []
+    environment: *jvm
+  duriancare-cultivation-service:
+    ports: !reset []
+    environment: *jvm
+  duriancare-traceability-service:
+    ports: !reset []
+    environment: *jvm
+  duriancare-search-service:
+    ports: !reset []
+    environment: *jvm
+  duriancare-notification-service:
+    ports: !reset []
+    environment:
+      <<: *jvm
+      WEB_APP_BASE_URL: https://${WEB_DOMAIN:?set WEB_DOMAIN in .env}
+  duriancare-gateway:
+    ports: !reset []
+    environment:
+      <<: *jvm
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://${WEB_DOMAIN}}
+  duriancare-chat-service:
+    ports: !reset []
+
+  duriancare-iot-service:
+    ports: !reset []
+    environment:
+      IOT_DEPLOYMENT_MODE: CLOUD
+      IOT_DEVICE_AUTH_MODE: ${IOT_DEVICE_AUTH_MODE:-REQUIRED}
+      IOT_PUBLIC_BASE_URL: https://${API_DOMAIN}/iot
+      SERVER_BASE_URL: https://${API_DOMAIN}
+      CAMERA_DELIVERY_MODE: PUSH
+      CAMERA_PULL_FALLBACK: "false"
+      MQTT_PUBLIC_HOST: ""
+
+  duriancare-ai-service:
+    ports: !reset []
+    working_dir: /app
+    environment:
+      PYTHONPATH: /app
+      AI_DEBUG: "false"
+      # Do not store users' failed images on the server disk.
+      AI_CAPTURE_HARD_EXAMPLES: "false"
+    volumes: !override
+      - ai_vector_store:/app/vector_store
+      - ai_artifacts:/app/artifacts
+
+volumes:
+  caddy_data:
+  caddy_config:
