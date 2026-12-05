@@ -2,6 +2,12 @@
 // DurianCare — trạm cảm biến ESP32 DevKit (DHT22 GPIO18 + YL-69/LM393 AO GPIO34)
 // ======================================================================================================
 // CHANGELOG
+// 2.1.0 (2026-12-05) — MQTT. CHƯA KIỂM THỬ TRÊN PHẦN CỨNG (chỉ viết mã).
+//   + Gửi số đo qua MQTT (EMQX) tới duriancare/devices/<id>/telemetry, cùng payload với HTTP. Broker = host của
+//     Backend http:// đã tìm được, cổng 1883; username = device_id, password = token thiết bị (dc_mqtt.*).
+//   + Nhận cấu hình từ xa trên duriancare/devices/<id>/config (QoS 1), cùng quy tắc 5–3600 s như phản hồi HTTP.
+//   = HTTP POST giữ nguyên làm đường dự phòng: broker chưa kết nối / gửi lỗi / Backend https:// -> gửi HTTP.
+//   * Cần thư viện PubSubClient (Nick O'Leary) — Arduino Library Manager.
 // 2.0.0 (2026-11-19) — cloud-ready. CHƯA KIỂM THỬ TRÊN PHẦN CỨNG (chỉ biên dịch).
 //   + Tìm Backend dùng chung với ESP32-CAM (dc_endpoint.*): Server URL trong NVS -> beacon UDP 4210 v1
 //     -> DURIANCARE_CLOUD_BASE_URL (duriancare_config.h). Hỗ trợ http:// (LAN) và https:// (CA bundle của core).
@@ -28,6 +34,7 @@
 #include "dc_net.h"
 #include "dc_endpoint.h"
 #include "dc_http.h"
+#include "dc_mqtt.h"
 
 // Wi-Fi mặc định tùy chọn (chỉ dùng khi NVS chưa có cấu hình từ portal). Không có file vẫn biên dịch được.
 #if __has_include("sensor_secrets.h")
@@ -47,7 +54,7 @@ extern "C" int rom_phy_get_vdd33();
 // 1. THIẾT BỊ
 // ======================================================
 const char *deviceId = "esp32-01";
-const char *FIRMWARE_VERSION = "2.0.0";
+const char *FIRMWARE_VERSION = "2.1.0";
 
 const unsigned long DEFAULT_SEND_INTERVAL_MS = 10000;  // 10 giây (mặc định khi chưa có cấu hình từ xa)
 const unsigned long BACKOFF_MAX_MS           = 60000;
@@ -93,14 +100,9 @@ static bool timeReached(unsigned long now, unsigned long at) { return (long)(now
 
 static bool isHttps() { return dc::endpointBase().startsWith("https://"); }
 
-// --- CẤU HÌNH TỪ XA (trả kèm phản hồi POST) ---
+// --- CẤU HÌNH TỪ XA (kèm phản hồi POST, hoặc trên topic MQTT config) ---
 // Chỉ nhận chu kỳ 5–3600 giây; giá trị sai bị bỏ qua và giữ cấu hình hiện tại.
-void applyServerConfig(const String &body) {
-  if (body.length() == 0 || body.length() > 1024) return;
-  JsonDocument doc;
-  if (deserializeJson(doc, body)) return;
-  JsonVariant config = doc["config"];
-  if (config.isNull()) return;
+void applyConfigObject(JsonVariant config) {
   if (!config["version"].is<long>() || !config["publish_interval_seconds"].is<long>()) return;
   long version = config["version"].as<long>();
   long seconds = config["publish_interval_seconds"].as<long>();
@@ -112,6 +114,21 @@ void applyServerConfig(const String &body) {
   appliedConfigVersion = version;
   nextSendMs = millis() + sendIntervalMs;
   Serial.printf("⚙️ [config] Áp dụng phiên bản %ld: gửi mỗi %ld giây\n", version, seconds);
+}
+
+void applyServerConfig(const String &body) {
+  if (body.length() == 0 || body.length() > 1024) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) return;
+  JsonVariant config = doc["config"];
+  if (!config.isNull()) applyConfigObject(config);
+}
+
+// Topic duriancare/devices/<id>/config: payload chính là object cấu hình.
+void onMqttConfig(const char *payload, unsigned int length) {
+  JsonDocument doc;
+  if (deserializeJson(doc, payload, length)) return;
+  applyConfigObject(doc.as<JsonVariant>());
 }
 
 // --- ĐỌC CẢM BIẾN ĐẤT: raw riêng, trạng thái riêng ---
@@ -216,6 +233,15 @@ void sendSensorData(bool online) {
   String requestBody;
   serializeJson(doc, requestBody);
 
+#if DC_MQTT_ENABLED
+  // Đường chính: MQTT. Broker đã xác thực thiết bị lúc kết nối nên không cần header token.
+  if (dc::mqttPublishTelemetry(requestBody)) {
+    Serial.printf("📡 [IoT Push] MQTT OK -> duriancare/devices/%s/telemetry\n", deviceId);
+    consecutiveFailures = 0;
+    return;
+  }
+#endif
+
   const String &token = dc::settings().secret;
   dc::HttpHeader headers[] = { { DC_HEADER_DEVICE_TOKEN, token.c_str() } };
   dc::HttpRequest req;
@@ -277,6 +303,9 @@ void setup() {
   dc::NetOptions options = { deviceId, WIFI_SSID, WIFI_PASSWORD, "", false };
   dc::netBegin(options);
   dc::endpointBegin(dc::settings().server);
+#if DC_MQTT_ENABLED
+  dc::mqttBegin(deviceId, onMqttConfig);
+#endif
   nextSendMs = millis() + 2000;  // DHT22 cần ~2 s sau khi cấp nguồn
 }
 
@@ -285,12 +314,20 @@ void loop() {
   bool online = dc::netLoop();
   if (online) {
     if (dc::netTakeConnectedEdge()) {
+#if DC_MQTT_ENABLED
+      dc::mqttReset();
+#endif
       dc::endpointOnWiFiConnected();
       dc::timeBegin();
       timeStarted = true;
     }
     dc::endpointLoop();
-    if (dc::endpointReady()) activateIfNeeded();
+    if (dc::endpointReady()) {
+      activateIfNeeded();
+#if DC_MQTT_ENABLED
+      dc::mqttLoop(dc::endpointBase(), dc::settings().secret);
+#endif
+    }
   }
   // Đọc cảm biến theo chu kỳ cả khi mất mạng (log chẩn đoán); chỉ gửi khi có máy chủ. Portal: không đọc.
   if (!dc::portalActive() && timeReached(millis(), nextSendMs)) sendSensorData(online);

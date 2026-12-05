@@ -34,6 +34,17 @@
 #define DC_HEADER_DEVICE_TOKEN   "X-Device-Token"
 #define DC_HEADER_CAMERA_KEY     "X-Camera-Key"
 
+// ===== MQTT (trạm cảm biến; camera vẫn dùng HTTP cho ảnh) =====
+// Broker cùng host với Backend http:// đã tìm được. Backend https:// (cloud) -> giữ HTTP.
+#define DC_MQTT_ENABLED              1
+#define DC_MQTT_PORT                 1883
+#define DC_MQTT_BUFFER_BYTES         512
+#define DC_MQTT_KEEPALIVE_S          30
+#define DC_MQTT_SOCKET_TIMEOUT_S     4
+#define DC_MQTT_RETRY_MIN_MS         5000UL
+#define DC_MQTT_RETRY_MAX_MS         60000UL
+#define DC_MQTT_AUTH_RETRY_MS        300000UL  // sai token: thử lại sau 5 phút (HTTP vẫn gửi số đo)
+
 // ===== Wi-Fi + portal =====
 #define DC_WIFI_ATTEMPT_TIMEOUT_MS   20000UL
 #define DC_WIFI_RETRY_MIN_MS         5000UL

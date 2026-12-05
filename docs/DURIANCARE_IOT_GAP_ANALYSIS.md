@@ -89,8 +89,8 @@ Mobile `node --test` 14/14, `tsc`, Expo Android export; sensor sketch compiled (
 
 | Report B says | Code / hardware today | Suggestion |
 |---|---|---|
-| Sensor sends every 3 s over MQTT to EMQX, topic `duydoan/sau-rieng/telemetry` | Sensor `esp32-01` sends every 10 s (configurable 5–3600 s) by HTTP `POST /api/v1/sensors/data`, server found by UDP discovery; MQTT path exists for `duriancare/devices/{uid}/telemetry` | Describe the HTTP + discovery path, keep MQTT as supported alternative |
-| Remote config via MQTT `duriancare/devices/{uid}/config/set` + ACK | Config delivered in the HTTP ingestion response, ACK = `config_version` in the next reading | Update §1.7 / §4.4 |
+| Sensor sends every 3 s over MQTT to EMQX, topic `duydoan/sau-rieng/telemetry` | Firmware 2.1.0: sensor `esp32-01` publishes every 10 s (configurable 5–3600 s) to `duriancare/devices/{uid}/telemetry` on EMQX (device-token login, per-device ACL), HTTP `POST /api/v1/sensors/data` as fallback; server found by UDP discovery. See `docs/IOT_MQTT.md` | Describe MQTT + HTTP fallback |
+| Remote config via MQTT `duriancare/devices/{uid}/config/set` + ACK | Config published on `duriancare/devices/{uid}/config` (QoS 1) or returned in the HTTP response; ACK = `config_version` in the next reading | Update §1.7 / §4.4 (topic name `config`, not `config/set`) |
 | Snapshot in MongoDB, raw in PostgreSQL | Both raw and latest come from PostgreSQL `telemetry` (indexed latest per metric) | Update architecture text |
 | Scheduler builds `agg_5m/1h/1d` | On-demand bucketed aggregation (avg/min/max/count) | Update §4.4 |
 | DHT22 on GPIO23, soil `map(raw, 0, 4095, 0, 100)`, rain sensor for fertilizing | Sketch uses GPIO18 for DHT22, soil `map(raw, 3200, 1200, 0, 100)`; no rain sensor / watering detection in firmware | Align hardware table and edge-algorithm claims |
