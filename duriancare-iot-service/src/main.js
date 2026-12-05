@@ -32,8 +32,10 @@ const {
 const { connectWithRetry } = require("./kafkaConnect");
 const { recordDeviceSeen, httpTelemetryEvent } = require("./telemetryRegistry");
 const { ensureTelemetryProvenanceSchema } = require("./telemetryProvenance");
+const { startLiveSoilFill } = require("./liveSoilFill");
 const { applySensorQuality, ensureSensorQualitySchema, hasDiagnosis, parseSensorQuality } = require("./sensorQuality");
 const { TOKEN_HEADER, authenticateSensor, ensureDeviceAuthSchema } = require("./devices/deviceAuth");
+const { configTopic, createBrokerAuthHandlers, deviceUidFromTelemetryTopic } = require("./mqtt/brokerAuth");
 const { measurementRangeError, parseOptionalRssi } = require("./sensorRanges");
 const { ensureCameraPushSchema } = require("./camera/commandService");
 const {
@@ -87,6 +89,7 @@ let mqttClient;
 let kafkaProducerReady = false;
 let kafkaConnector;
 let offlineWatchdogScheduler;
+let liveSoilFill;
 let httpServer;
 let udpDiscovery;
 let shuttingDown = false;
@@ -116,6 +119,17 @@ app.get("/actuator/health", async (_request, response) => {
 });
 
 // ── Internal APIs ─────────────────────────────────────────────────────────────
+
+// EMQX HTTP authentication / authorization for the MQTT telemetry path (internal token only).
+const brokerAuth = createBrokerAuthHandlers({
+  internalToken: config.internalToken,
+  findDevice: (uid) => findIngestDevice(uid),
+  getAuthMode: () => config.deviceAuthMode,
+  serviceUsername: config.mqttServiceUsername,
+  servicePassword: config.mqttServicePassword,
+});
+app.post("/internal/mqtt/auth", brokerAuth.requireBroker, brokerAuth.authenticate);
+app.post("/internal/mqtt/acl", brokerAuth.requireBroker, brokerAuth.authorize);
 
 app.post("/internal/iot/offline-watchdog/run", requireInternalToken(config.internalToken), async (_request, response) => {
   try {
@@ -160,83 +174,94 @@ registerReadApi(app, {
  * Used by ESP32 devices to push sensor readings directly to the IoT service.
  */
 app.post("/api/v1/sensors/data", async (request, response) => {
+  const outcome = await ingestSensorReading(request.body ?? {}, {
+    deviceUid: request.body?.device_id, token: request.get(TOKEN_HEADER), viaBroker: false,
+  });
+  return response.status(outcome.status).json(outcome.body);
+});
+
+/**
+ * One sensor reading from either transport (HTTP POST or MQTT), validated, authenticated and stored the
+ * same way. Returns { status, body, pendingConfig }; the HTTP route sends it as the response, the MQTT path
+ * logs refusals and publishes pendingConfig on the device's config topic.
+ *   viaBroker: the broker already authenticated the device (username = device uid, topic ACL), so the
+ *   device token is not checked again.
+ */
+async function ingestSensorReading(body, { deviceUid, token, viaBroker }) {
   try {
-    const { device_id, temperature, humidity, soil_moisture } =
-      request.body ?? {};
+    const { temperature, humidity, soil_moisture, light } = body;
 
-    if (!device_id || typeof device_id !== "string" || !device_id.trim()) {
-      return response
-        .status(400)
-        .json({ error: "device_id is required and must be a non-empty string" });
+    if (!deviceUid || typeof deviceUid !== "string" || !deviceUid.trim()) {
+      return { status: 400, body: { error: "device_id is required and must be a non-empty string" } };
     }
+    const uid = deviceUid.trim();
 
-    let temp, hum, soil, quality;
+    let temp, hum, soil, lightValue, quality;
     try {
       temp = parseOptionalNumber(temperature, "temperature");
       hum = parseOptionalNumber(humidity, "humidity");
-      soil = parseOptionalNumber(soil_moisture, "soil_moisture");
-      quality = parseSensorQuality(request.body ?? {});
+      soil = parseOptionalNumber(soil_moisture ?? body.soilMoisture, "soil_moisture");
+      lightValue = parseOptionalNumber(light, "light");
+      quality = parseSensorQuality(body);
     } catch (validationError) {
-      return response.status(400).json({ error: validationError.message });
+      return { status: 400, body: { error: validationError.message } };
     }
     // Well-formed but physically impossible values (TC39 humidity 100.1 %, TC40 negative soil moisture) are a
     // client error: 422 before the INSERT, instead of the database CHECK constraint surfacing as HTTP 500.
     const outOfRange = measurementRangeError({ temperature: temp, humidity: hum, soil_moisture: soil });
     if (outOfRange) {
-      return response.status(422).json({ error: outOfRange.message, code: "VALUE_OUT_OF_RANGE", field: outOfRange.field });
+      return { status: 422, body: { error: outOfRange.message, code: "VALUE_OUT_OF_RANGE", field: outOfRange.field } };
     }
     let wifiRssi;
     try {
-      wifiRssi = parseOptionalRssi(request.body?.wifi_rssi);
+      wifiRssi = parseOptionalRssi(body.wifi_rssi);
     } catch (validationError) {
-      return response.status(400).json({ error: validationError.message });
+      return { status: 400, body: { error: validationError.message } };
     }
     // A value the firmware itself marks invalid (unconnected/uncalibrated soil probe, DHT error) is dropped.
     ({ temperature: temp, humidity: hum, soilMoisture: soil } = applySensorQuality(
       { temperature: temp, humidity: hum, soilMoisture: soil }, quality));
 
-    if (temp === null && hum === null && soil === null && !hasDiagnosis(quality)) {
-      return response.status(400).json({
-        error:
-          "At least one measurement (temperature, humidity, soil_moisture) is required"
-      });
+    if (temp === null && hum === null && soil === null && lightValue === null && !hasDiagnosis(quality)) {
+      return { status: 400, body: {
+        error: "At least one measurement (temperature, humidity, soil_moisture) is required" } };
     }
 
     let firmwareVersion, reportedConfigVersion;
     try {
-      ({ firmwareVersion, reportedConfigVersion } = parseDeviceReport(request.body));
+      ({ firmwareVersion, reportedConfigVersion } = parseDeviceReport(body));
     } catch (validationError) {
-      return response.status(400).json({ error: validationError.message });
+      return { status: 400, body: { error: validationError.message } };
     }
 
-    const ingestDevice = await findIngestDevice(device_id.trim());
+    const ingestDevice = await findIngestDevice(uid);
     if (!ingestDevice) {
-      return response.status(404).json({ error: "Device is not registered", code: "DEVICE_NOT_REGISTERED" });
+      return { status: 404, body: { error: "Device is not registered", code: "DEVICE_NOT_REGISTERED" } };
     }
-    // Device token (X-Device-Token): optional in LOCAL mode for legacy firmware, required in CLOUD mode.
-    const auth = authenticateSensor(ingestDevice, request.get(TOKEN_HEADER), config.deviceAuthMode);
-    if (!auth.ok) {
-      return response.status(auth.status).json({ error: auth.error, code: auth.code });
+    if (!viaBroker) {
+      // Device token (X-Device-Token): optional in LOCAL mode for legacy firmware, required in CLOUD mode.
+      const auth = authenticateSensor(ingestDevice, token, config.deviceAuthMode);
+      if (!auth.ok) return { status: auth.status, body: { error: auth.error, code: auth.code } };
     }
     if (ingestDevice.provisioning_status !== "CLAIMED") {
-      return response.status(409).json({ error: "Device has not been claimed yet", code: "DEVICE_NOT_CLAIMED" });
+      return { status: 409, body: { error: "Device has not been claimed yet", code: "DEVICE_NOT_CLAIMED" } };
     }
 
     const now = new Date();
     const insertResult = await pool.query(
       `INSERT INTO ${telemetryTable}
         (device_id, temperature, humidity, soil_moisture, "timestamp", received_at, farm_id, cultivation_area_id,
-         soil_raw, soil_status, dht_status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         soil_raw, soil_status, dht_status, light)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
        RETURNING id, device_id, temperature, humidity, soil_moisture, "timestamp", soil_raw, soil_status, dht_status`,
       [ingestDevice.device_uid, temp, hum, soil, now.toISOString(), now.toISOString(),
-        ingestDevice.farm_id, ingestDevice.cultivation_area_id, quality.soilRaw, quality.soilStatus, quality.dhtStatus]
+        ingestDevice.farm_id, ingestDevice.cultivation_area_id, quality.soilRaw, quality.soilStatus, quality.dhtStatus, lightValue]
     );
 
     const row = insertResult.rows[0];
-    // Same registry stamp as the MQTT path, so connectivity is ONLINE/STALE/OFFLINE, not UNKNOWN.
+    // Registry stamp, so connectivity is ONLINE/STALE/OFFLINE, not UNKNOWN.
     const registryDevice = await recordDeviceSeen({
-      pool, devicesTable, deviceId: device_id.trim(), receivedAt: now.toISOString()
+      pool, devicesTable, deviceId: uid, receivedAt: now.toISOString()
     });
     await recordFirmwareVersion(ingestDevice, firmwareVersion);
     if (wifiRssi !== null) {
@@ -250,7 +275,7 @@ app.post("/api/v1/sensors/data", async (request, response) => {
           topic: config.kafkaTopic,
           messages: [
             {
-              key: device_id.trim(),
+              key: uid,
               value: JSON.stringify({
                 id: row.id,
                 deviceId: row.device_id,
@@ -261,7 +286,8 @@ app.post("/api/v1/sensors/data", async (request, response) => {
                 soilRaw: row.soil_raw ?? null,
                 soilStatus: row.soil_status ?? null,
                 timestamp: row.timestamp,
-                receivedAt: now.toISOString()
+                receivedAt: now.toISOString(),
+                transport: viaBroker ? "MQTT" : "HTTP"
               })
             }
           ]
@@ -271,27 +297,33 @@ app.post("/api/v1/sensors/data", async (request, response) => {
       }
     }
 
-    // Same threshold engine (dedupe + recovery) as MQTT. HTTP readings are evaluated when the
-    // service flag is on or the farm has configured its own alert rules for this device.
+    // Same threshold engine (dedupe + recovery) for both transports. MQTT readings are always evaluated;
+    // HTTP readings when the service flag is on or the farm has configured its own alert rules.
     await evaluateAlertsForDevice(registryDevice, httpTelemetryEvent({
       id: row.id, deviceId: row.device_id, temperature: temp, humidity: hum,
       soilMoisture: soil, receivedAt: now.toISOString()
-    }), { force: config.httpTelemetryAlertsEnabled });
+    }), { force: viaBroker || config.httpTelemetryAlertsEnabled });
 
-    // Remote configuration rides on the ingestion response; the device echoes config_version once applied.
+    // Remote configuration: in the HTTP response, or on the MQTT config topic. The device echoes
+    // config_version in its next reading once applied.
     const pendingConfig = await pendingConfigFor(pool, postgresSchema, ingestDevice, reportedConfigVersion)
       .catch((error) => { console.warn("[config] Delivery lookup failed (non-fatal):", error.message); return null; });
 
-    return response.status(201).json(pendingConfig ? { ...formatRow(row), config: pendingConfig } : formatRow(row));
+    return {
+      status: 201,
+      body: pendingConfig ? { ...formatRow(row), config: pendingConfig } : formatRow(row),
+      pendingConfig,
+      deviceUid: ingestDevice.device_uid,
+    };
   } catch (error) {
     // A remaining CHECK violation (23514) is still bad input, never a server fault.
     if (error && error.code === "23514") {
-      return response.status(422).json({ error: "Measurement violates a value range", code: "VALUE_OUT_OF_RANGE" });
+      return { status: 422, body: { error: "Measurement violates a value range", code: "VALUE_OUT_OF_RANGE" } };
     }
-    console.error("Sensor data POST failed", error);
-    return response.status(500).json({ error: "Failed to store sensor data" });
+    console.error("Sensor reading ingestion failed", error);
+    return { status: 500, body: { error: "Failed to store sensor data" } };
   }
-});
+}
 
 /**
  * GET /api/v1/sensors/latest
@@ -421,78 +453,42 @@ app.use("/api/v1/camera", createCameraRouter({
 
 // ── MQTT telemetry ingestion ──────────────────────────────────────────────────
 
+/**
+ * duriancare/devices/<uid>/telemetry, published by a device the broker authenticated (brokerAuth.js).
+ * The payload is the same JSON as POST /api/v1/sensors/data; device_id may be omitted (the topic names it)
+ * but must match when present. A pending configuration goes back on duriancare/devices/<uid>/config.
+ */
 async function handleTelemetry(topic, payload) {
-  const telemetry = JSON.parse(payload.toString());
-  const deviceId = topic.split("/")[2];
-  if (!deviceId) {
-    throw new Error(`Unable to extract device ID from MQTT topic: ${topic}`);
+  const deviceUid = deviceUidFromTelemetryTopic(topic);
+  if (!deviceUid) {
+    console.warn(`[mqtt] Ignored message on unexpected topic ${String(topic).slice(0, 120)}`);
+    return;
   }
-
-  const measuredAt = parseTimestamp(telemetry.timestamp);
-  const event = {
-    deviceId,
-    temperature: parseOptionalNumber(telemetry.temperature, "temperature"),
-    humidity: parseOptionalNumber(telemetry.humidity, "humidity"),
-    light: parseOptionalNumber(telemetry.light, "light"),
-    soilMoisture: parseOptionalNumber(
-      telemetry.soil_moisture ?? telemetry.soilMoisture,
-      "soil_moisture"
-    ),
-    timestamp: measuredAt.toISOString(),
-    receivedAt: new Date().toISOString()
-  };
-
-  if (
-    event.temperature === null &&
-    event.humidity === null &&
-    event.light === null &&
-    event.soilMoisture === null
-  ) {
-    throw new Error("Telemetry must include at least one measurement");
+  let body;
+  try {
+    body = JSON.parse(payload.toString());
+  } catch {
+    console.warn(`[mqtt] Dropped non-JSON telemetry from ${deviceUid}`);
+    return;
   }
-  const outOfRange = measurementRangeError({
-    temperature: event.temperature, humidity: event.humidity, soil_moisture: event.soilMoisture });
-  if (outOfRange) throw new Error(`Telemetry dropped: ${outOfRange.message}`);
-
-  const ingestDevice = await findIngestDevice(event.deviceId);
-  if (!ingestDevice || ingestDevice.provisioning_status !== "CLAIMED") {
-    throw new Error(`Telemetry dropped: device ${event.deviceId} is not registered and claimed`);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    console.warn(`[mqtt] Dropped telemetry from ${deviceUid}: payload is not an object`);
+    return;
   }
-  const insertResult = await pool.query(
-    `INSERT INTO ${telemetryTable}
-      (device_id, temperature, humidity, light, soil_moisture, "timestamp", received_at, farm_id, cultivation_area_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-     RETURNING id`,
-    [
-      ingestDevice.device_uid,
-      event.temperature,
-      event.humidity,
-      event.light,
-      event.soilMoisture,
-      event.timestamp,
-      event.receivedAt,
-      ingestDevice.farm_id,
-      ingestDevice.cultivation_area_id
-    ]
-  );
-  event.id = insertResult.rows[0].id;
-
-  const registryDevice = await recordDeviceSeen({
-    pool, devicesTable, deviceId: event.deviceId, receivedAt: event.receivedAt
-  });
-
-  if (kafkaProducerReady) {
-    try {
-      await producer.send({
-        topic: config.kafkaTopic,
-        messages: [{ key: deviceId, value: JSON.stringify(event) }]
-      });
-    } catch (kafkaErr) {
-      console.warn("[kafka] Publish failed (non-fatal):", kafkaErr.message);
-    }
+  if (body.device_id !== undefined && String(body.device_id).trim().toLowerCase() !== deviceUid.toLowerCase()) {
+    console.warn(`[mqtt] Dropped telemetry: device_id does not match topic ${deviceUid}`);
+    return;
   }
-
-  await evaluateAlertsForDevice(registryDevice, event, { force: true });
+  const outcome = await ingestSensorReading(body, { deviceUid, viaBroker: true });
+  if (outcome.status !== 201) {
+    console.warn(`[mqtt] Telemetry from ${deviceUid} refused (${outcome.status}): ${outcome.body?.code || outcome.body?.error}`);
+    return;
+  }
+  if (outcome.pendingConfig && mqttClient?.connected) {
+    mqttClient.publish(configTopic(outcome.deviceUid), JSON.stringify(outcome.pendingConfig), { qos: 1 }, (error) => {
+      if (error) console.warn("[mqtt] Config publish failed (non-fatal):", error.message);
+    });
+  }
 }
 
 const THRESHOLD_ALERT_TYPES = Object.keys(METRICS).flatMap((metric) => [`${metric}_HIGH`, `${metric}_LOW`]);
@@ -580,14 +576,6 @@ function parseOptionalNumber(value, fieldName) {
   return parsed;
 }
 
-function parseTimestamp(value) {
-  const timestamp = value ? new Date(value) : new Date();
-  if (Number.isNaN(timestamp.getTime())) {
-    throw new Error("timestamp must be a valid ISO-8601 value");
-  }
-  return timestamp;
-}
-
 function computeStatus(soilMoisture) {
   if (soilMoisture === null || soilMoisture === undefined) return null;
   if (soilMoisture < 60) return "DRY_WARNING";
@@ -659,6 +647,11 @@ async function start() {
     retryNotifications
   });
 
+  // Demo aid: labelled simulated soil moisture while a device's soil probe gives no valid value.
+  if (process.env.IOT_LIVE_SOIL_FILL !== "false") {
+    liveSoilFill = startLiveSoilFill(pool, { schema: postgresSchema, devicesTable });
+  }
+
   await loadCameraSchedules({
     pool,
     schema:        postgresSchema,
@@ -682,8 +675,12 @@ async function start() {
     }
   }));
 
+  // The broker authenticates every client through /internal/mqtt; the service logs in as its superuser.
   mqttClient = mqtt.connect(config.mqttUrl, {
-    clientId: `duriancare-iot-${process.pid}`
+    clientId: `duriancare-iot-${process.pid}`,
+    username: config.mqttServiceUsername,
+    password: config.mqttServicePassword,
+    reconnectPeriod: 5000
   });
   mqttClient.on("connect", () => mqttClient.subscribe(config.mqttTopic));
   mqttClient.on("message", (topic, payload) => {
@@ -692,7 +689,7 @@ async function start() {
     });
   });
   mqttClient.on("error", (error) =>
-    console.error("MQTT connection failed", error)
+    console.error("MQTT connection failed:", error.message)
   );
 
   httpServer = app.listen(config.port, () => {
@@ -715,6 +712,7 @@ async function shutdown(exitCode = 0) {
   kafkaConnector?.stop();
   cameraOfflineTask?.stop();
   offlineWatchdogScheduler?.stop();
+  liveSoilFill?.stop();
   const scheduledDrain = stopCameraSchedules();
   const discoveryDrain = udpDiscovery?.stopUdpDiscovery();
   const mqttDrain = mqttClient ? new Promise(resolve => mqttClient.end(false, {}, resolve)) : Promise.resolve();
@@ -725,7 +723,7 @@ async function shutdown(exitCode = 0) {
     });
   }
   await Promise.allSettled([scheduledDrain, discoveryDrain, mqttDrain,
-    backgroundWork.drain(), offlineWatchdogScheduler?.drain?.()]);
+    backgroundWork.drain(), offlineWatchdogScheduler?.drain?.(), liveSoilFill?.drain()]);
   await drainCaptures();
   await producer.disconnect().catch(() => {});
   await pool.end();

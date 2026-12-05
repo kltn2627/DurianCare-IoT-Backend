@@ -1,0 +1,54 @@
+# DurianCare public entry point. Caddy obtains and renews the Let's Encrypt certificate for {$API_DOMAIN}
+# automatically (DNS A record must point at this VPS; ports 80 and 443 open).
+{
+	email {$ACME_EMAIL}
+}
+
+{$API_DOMAIN} {
+	encode zstd gzip
+
+	# Devices (ESP32 sensor and camera): straight to the IoT service, only these paths. Client-supplied identity
+	# headers are dropped: only the Gateway may set them.
+	@device path /iot/api/v1/sensors/data /iot/api/v1/public/devices/activate /iot/api/v1/public/cameras/* /iot/actuator/health
+	handle @device {
+		uri strip_prefix /iot
+		request_header -X-Auth-User-Id
+		request_header -X-Auth-Role
+		request_header -X-Auth-Email
+		request_header -X-Internal-Token
+		request_body {
+			max_size 3MB
+		}
+		reverse_proxy duriancare-iot-service:3001
+	}
+	handle /iot/* {
+		respond 404
+	}
+
+	# Internal service routes are never public.
+	handle /internal/* {
+		respond 404
+	}
+
+	# Web, Mobile and chat sockets (/socket.io): Gateway checks the JWT and routes to the services.
+	handle {
+		request_body {
+			max_size 25MB
+		}
+		reverse_proxy duriancare-gateway:8080
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	log {
+		output file /data/access.log {
+			roll_size 20MiB
+			roll_keep 5
+		}
+	}
+}

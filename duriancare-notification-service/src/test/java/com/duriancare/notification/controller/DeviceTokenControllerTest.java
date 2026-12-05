@@ -110,9 +110,22 @@ class DeviceTokenControllerTest {
         mockMvc.perform(put(URL)
                         .header("X-Auth-User-Id", "user-1")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body(TOKEN, "install-0001", "WEB")))
+                        .content(body(TOKEN, "install-0001", "IOS")))
                 .andExpect(status().isBadRequest());
         verify(deviceTokenService, never()).register(any(), any());
+    }
+
+    @Test
+    void acceptsABrowserToken() throws Exception {
+        when(deviceTokenService.register(eq("user-1"), any())).thenReturn(
+                new DeviceTokenResponse("web-0001-abcd", "WEB", true, Instant.parse("2026-12-04T00:00:00Z")));
+
+        mockMvc.perform(put(URL)
+                        .header("X-Auth-User-Id", "user-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(TOKEN, "web-0001-abcd", "WEB")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.platform").value("WEB"));
     }
 
     @Test

@@ -164,5 +164,14 @@ if (require.main === module) {
   }
   const beacon = createHostBeacon({ statusFile });
   beacon.start();
-  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { beacon.stop(); process.exit(0); });
+  const stopAndExit = () => { beacon.stop(); process.exit(0); };
+  process.on("SIGTERM", stopAndExit);
+  // Windows sends CTRL_C to background processes when a parent console closes (the Scheduled Task and hidden
+  // launches exited with 0xC000013A that way). Only an interactive run stops on Ctrl+C; a background beacon keeps
+  // announcing and is stopped with SIGTERM / Stop-Process / the Task Scheduler.
+  const interactive = Boolean(process.stdin.isTTY || process.stdout.isTTY);
+  process.on("SIGINT", () => {
+    if (interactive) stopAndExit();
+    else console.warn("[discovery-beacon] Ignored a console Ctrl+C (background run); still announcing.");
+  });
 }

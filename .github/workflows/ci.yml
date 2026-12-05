@@ -11,6 +11,8 @@ on:
     branches:
       - dev
       - main
+      # Working branches without a PR yet (e.g. duy/cleanup-fixes) are checked on every push too.
+      - "duy/**"
   workflow_dispatch:
 
 permissions:
@@ -167,6 +169,35 @@ jobs:
           --project-directory .
           -f infrastructure/docker-compose.yml
           config --quiet
+
+      # The VPS stack (docs/DEPLOY_VPS.md): base file + production override, rendered with the example env
+      # (placeholder secrets only). Also checks that nothing but Caddy publishes a public port.
+      - name: Validate production override
+        run: |
+          cp infrastructure/deploy/env.production.example /tmp/ci-prod.env
+          sed -i -E 's/=CHANGE_ME_[A-Z_]*/=ci-placeholder/' /tmp/ci-prod.env
+          docker compose -p duriancare \
+            -f infrastructure/docker-compose.yml \
+            -f infrastructure/deploy/docker-compose.prod.yml \
+            --env-file /tmp/ci-prod.env config --format json > /tmp/prod.json
+          python3 - <<'PY'
+          import json
+          services = json.load(open("/tmp/prod.json"))["services"]
+          public = {name: [p for p in s.get("ports", []) if p.get("host_ip") not in ("127.0.0.1",)]
+                    for name, s in services.items()}
+          public = {name: ports for name, ports in public.items() if ports}
+          print("publicly published:", {n: [p["published"] for p in ps] for n, ps in public.items()})
+          assert set(public) == {"caddy"}, f"only caddy may publish public ports, got {sorted(public)}"
+          PY
+
+      - name: Validate Caddyfile
+        run: |
+          docker run --rm -e API_DOMAIN=api.example.test -e ACME_EMAIL=ci@example.test \
+            -v "$PWD/infrastructure/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2.8.4-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+      - name: Shell syntax of deploy scripts
+        run: for f in infrastructure/deploy/*.sh; do bash -n "$f"; done
 
   docker-build:
     name: Docker build (${{ matrix.service }})

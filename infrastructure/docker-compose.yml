@@ -134,6 +134,24 @@ services:
       EMQX_HOST: 127.0.0.1
       EMQX_DASHBOARD__DEFAULT_USERNAME: ${EMQX_DASHBOARD_USERNAME}
       EMQX_DASHBOARD__DEFAULT_PASSWORD: ${EMQX_DASHBOARD_PASSWORD}
+      # Every MQTT client is authenticated and authorized by the IoT service (src/mqtt/brokerAuth.js):
+      # username = device_uid, password = device token; a device may only publish
+      # duriancare/devices/<uid>/telemetry and subscribe duriancare/devices/<uid>/config. No anonymous access.
+      # "$${...}" reaches EMQX as its own "${...}" placeholder (compose would otherwise interpolate it).
+      EMQX_AUTHENTICATION: >-
+        [{mechanism = password_based, backend = http, enable = true, method = post,
+        url = "http://duriancare-iot-service:3001/internal/mqtt/auth",
+        body = {clientid = "$${clientid}", username = "$${username}", password = "$${password}"},
+        headers = {"content-type" = "application/json", "x-internal-token" = "${INTERNAL_SERVICE_TOKEN:-local-internal-token}"},
+        connect_timeout = 5s, request_timeout = 5s, pool_size = 4}]
+      EMQX_AUTHORIZATION__NO_MATCH: deny
+      EMQX_AUTHORIZATION__DENY_ACTION: disconnect
+      EMQX_AUTHORIZATION__SOURCES: >-
+        [{type = http, enable = true, method = post,
+        url = "http://duriancare-iot-service:3001/internal/mqtt/acl",
+        body = {clientid = "$${clientid}", username = "$${username}", topic = "$${topic}", action = "$${action}"},
+        headers = {"content-type" = "application/json", "x-internal-token" = "${INTERNAL_SERVICE_TOKEN:-local-internal-token}"},
+        connect_timeout = 5s, request_timeout = 5s, pool_size = 4}]
     volumes:
       - emqx_data:/opt/emqx/data
       - emqx_log:/opt/emqx/log
@@ -329,6 +347,9 @@ services:
       MQTT_PUBLIC_HOST: ${MQTT_PUBLIC_HOST:-}
       MQTT_PUBLIC_PORT: ${MQTT_PUBLIC_PORT:-1883}
       MQTT_REGISTER_TOPIC: ${MQTT_REGISTER_TOPIC:-esp32/camera/register}
+      # Broker login of this service (superuser); empty password falls back to INTERNAL_SERVICE_TOKEN.
+      MQTT_SERVICE_USERNAME: ${MQTT_SERVICE_USERNAME:-duriancare-iot-service}
+      MQTT_SERVICE_PASSWORD: ${MQTT_SERVICE_PASSWORD:-}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
       POSTGRES_DB: ${POSTGRES_DB}
@@ -505,6 +526,8 @@ services:
       FIREBASE_CREDENTIALS_FILE: ${FIREBASE_CREDENTIALS_FILE:-}
       FIREBASE_CREDENTIALS_BASE64: ${FIREBASE_CREDENTIALS_BASE64:-}
       FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
+      # Web client origin: browser push opens targetUrl there (https only; empty = service worker decides).
+      WEB_APP_BASE_URL: ${WEB_APP_BASE_URL:-}
     volumes:
       # A directory, not the file itself: Docker would create a missing file source as a folder.
       - ./secrets:/run/secrets/duriancare:ro

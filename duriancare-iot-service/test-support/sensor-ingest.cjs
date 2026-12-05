@@ -38,7 +38,18 @@ class Pool extends EventEmitter {
   }
   async end() {}
 }
-const mqtt = { connect() { const c = new EventEmitter(); c.subscribe = () => {}; c.end = (_f, _o, done) => done(); return c; } };
+// MQTT stand-in: the test injects broker messages ("mqtt" IPC) and reads what the service published back.
+let mqttClient = null;
+const publishes = [];
+const mqtt = { connect() {
+  const c = new EventEmitter();
+  c.connected = true;
+  c.subscribe = () => {};
+  c.publish = (topic, payload, _options, done) => { publishes.push({ topic, payload: String(payload) }); done?.(); };
+  c.end = (_f, _o, done) => done();
+  mqttClient = c;
+  return c;
+} };
 const producer = { async connect() {}, async send() {}, async disconnect() {} };
 Module._load = function(id, parent, main) {
   const mocks = {
@@ -73,4 +84,6 @@ http.Server.prototype.listen = function(...args) {
 process.on("message", message => {
   if (message === "inserts") process.send?.({ inserts });
   if (message === "queries") process.send?.({ queries });
+  if (message === "publishes") process.send?.({ publishes });
+  if (message && message.mqtt) mqttClient?.emit("message", message.mqtt.topic, Buffer.from(message.mqtt.payload));
 });

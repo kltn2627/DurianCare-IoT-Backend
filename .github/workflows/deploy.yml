@@ -1,0 +1,96 @@
+name: Deploy to VPS
+
+# Continuous deployment of the Backend to the VPS described in docs/DEPLOY_VPS.md.
+# Runs after "Continuous Integration" succeeds on main (or by hand), only when the repository variable
+# DEPLOY_ENABLED is "true", so it stays idle (skipped, never red) until a VPS exists.
+#
+# Repository settings -> Secrets and variables -> Actions:
+#   Secrets:   VPS_HOST, VPS_USER, VPS_SSH_KEY (private key whose public key is in the VPS authorized_keys),
+#              VPS_PORT (optional, default 22)
+#   Variables: DEPLOY_ENABLED=true, API_DOMAIN (e.g. api.duriancare.io.vn),
+#              DEPLOY_PATH (optional, default /opt/duriancare), DEPLOY_BRANCH (optional, default main)
+on:
+  workflow_run:
+    workflows: ["Continuous Integration"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or commit to deploy"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy Backend over SSH
+    if: >-
+      vars.DEPLOY_ENABLED == 'true' &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: production
+      url: https://${{ vars.API_DOMAIN }}
+
+    steps:
+      - name: Resolve what to deploy
+        id: target
+        env:
+          INPUT_REF: ${{ github.event.inputs.ref }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          DEFAULT_BRANCH: ${{ vars.DEPLOY_BRANCH || 'main' }}
+        run: |
+          ref="${INPUT_REF:-${RUN_SHA:-$DEFAULT_BRANCH}}"
+          case "$ref" in *[!A-Za-z0-9._/-]*) echo "Invalid ref: $ref" >&2; exit 1;; esac
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "Deploying $ref"
+
+      - name: Configure SSH
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          test -n "$VPS_HOST" && test -n "$VPS_SSH_KEY" || { echo "VPS_HOST / VPS_SSH_KEY secrets are not set" >&2; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "$VPS_PORT" -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Pull and deploy on the VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/duriancare' }}
+          REF: ${{ steps.target.outputs.ref }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -p "$VPS_PORT" -o BatchMode=yes "$VPS_USER@$VPS_HOST" \
+            "set -e; cd '$DEPLOY_PATH'; git fetch --prune origin; git checkout --detach '$REF' 2>/dev/null || git checkout --detach 'origin/$REF'; \
+             git log --oneline -1; ./infrastructure/deploy/deploy.sh --no-pull"
+
+      - name: Public health check
+        env:
+          API_DOMAIN: ${{ vars.API_DOMAIN }}
+        run: |
+          test -n "$API_DOMAIN" || { echo "API_DOMAIN variable not set; skipping public check"; exit 0; }
+          for attempt in $(seq 1 30); do
+            if curl -fsS "https://$API_DOMAIN/actuator/health" && curl -fsS "https://$API_DOMAIN/iot/actuator/health"; then
+              echo; echo "Healthy after $attempt attempt(s)"; exit 0
+            fi
+            sleep 10
+          done
+          echo "Public health check failed" >&2
+          exit 1
+
+      - name: Remove the key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

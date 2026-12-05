@@ -16,6 +16,7 @@ import java.time.Clock;
 import java.util.Base64;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -53,7 +54,9 @@ public class FcmConfig {
      * the input they rejected.
      */
     @Bean
-    PushGateway pushGateway(FcmProperties properties) {
+    PushGateway pushGateway(
+            FcmProperties properties,
+            @Value("${duriancare.notification.web-app-base-url:${WEB_APP_BASE_URL:}}") String webAppBaseUrl) {
         if (!properties.enabled()) {
             LOGGER.info("FCM push is disabled (FCM_ENABLED=false)");
             return new DisabledPushGateway();
@@ -61,7 +64,7 @@ public class FcmConfig {
         try {
             FirebaseApp app = firebaseApp(properties);
             LOGGER.info("FCM push is enabled for project {}", app.getOptions().getProjectId());
-            return new FcmPushGateway(FirebaseMessaging.getInstance(app), properties);
+            return new FcmPushGateway(FirebaseMessaging.getInstance(app), properties, webAppBaseUrl);
         } catch (IOException | RuntimeException exception) {
             LOGGER.error(
                     "FCM push is disabled: Firebase could not be initialised ({})",

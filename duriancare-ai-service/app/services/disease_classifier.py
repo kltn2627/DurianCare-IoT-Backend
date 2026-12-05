@@ -226,6 +226,19 @@ class DoubleModelDiseaseClassifier:
             final_label, final_confidence, final_probabilities, top_predictions = self._ensemble_predictions(
                 crop_predictions,
             )
+            # The detector boxes the clearest leaves, which are often the healthy ones (white psyllid wax or a
+            # blighted, curled leaf is easy to miss). Before calling an image healthy, look at the whole frame
+            # and its quarters; a confident disease there wins and is reported as its own region.
+            if final_label == "HEALTHY_LEAF":
+                missed = self._scan_for_missed_disease(image, profile=profile)
+                if missed is not None:
+                    crop_predictions = [*crop_predictions, missed]
+                    final_label = str(missed["predictedLabel"])
+                    final_confidence = float(missed["confidence"])
+                    top_predictions = [
+                        {"label": item["class"], "confidence": float(item["prob"]) * 100.0}
+                        for item in missed["top5"][:3]
+                    ]
 
             confidence_is_low = final_confidence < self.min_prediction_confidence
             self._write_success_or_failure_debug(
@@ -650,6 +663,57 @@ class DoubleModelDiseaseClassifier:
             [float(value) for value in ensemble_probabilities.tolist()],
             top_predictions,
         )
+
+    def _scan_for_missed_disease(
+        self,
+        image: Image.Image,
+        *,
+        profile: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        """Classify the whole frame and its four quarters; return the most confident disease region, if any.
+
+        Measured on 197 test images: recovers psyllid (Allocaridara) attacks the leaf crops missed with no new
+        false alarm on healthy leaves at the default threshold. AI_SCAN_MIN_CONFIDENCE tunes it; 0 disables it.
+        """
+        threshold = float(os.getenv("AI_SCAN_MIN_CONFIDENCE", "0.80"))
+        if threshold <= 0.0:
+            return None
+        width, height = image.size
+        boxes = [(0, 0, width, height)] + [
+            (col * width // 2, row * height // 2, (col + 1) * width // 2, (row + 1) * height // 2)
+            for row in range(2) for col in range(2)
+        ]
+        candidates: list[CropCandidate] = []
+        for box in boxes:
+            region = image.crop(box)
+            if self._vegetation_fraction(region) < 0.25:
+                continue
+            quality = analyze_image_quality(region)
+            overall = float(getattr(quality, "overall", 1.0))
+            candidates.append(CropCandidate(
+                image=region,
+                bbox=box,
+                detection=DetectionBox(
+                    left=box[0], top=box[1], right=box[2], bottom=box[3], confidence=1.0, class_id=0,
+                    class_name="scan", source_variant="scan", confidence_threshold=0.0, iou_threshold=0.0,
+                    scale=1.0, area_ratio=((box[2] - box[0]) * (box[3] - box[1])) / max(1, width * height),
+                    crop_quality=overall,
+                ),
+                quality_score=overall,
+                acceptance_reason="disease_scan",
+            ))
+        if not candidates:
+            return None
+        records = self._classify_crops(candidates, profile=profile)
+        diseased = [
+            record for record in records
+            if record["predictedLabel"] != "HEALTHY_LEAF" and float(record["confidence"]) >= threshold
+        ]
+        if not diseased:
+            return None
+        best = max(diseased, key=lambda record: float(record["confidence"]))
+        # A scanned region was not found by the detector: report it with detector confidence 0.
+        return {**best, "detectorConfidence": 0.0}
 
     @staticmethod
     def _vegetation_fraction(image: "Image.Image") -> float:

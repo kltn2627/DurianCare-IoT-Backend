@@ -12,6 +12,9 @@ import com.google.firebase.messaging.MessagingErrorCode;
 import com.google.firebase.messaging.MulticastMessage;
 import com.google.firebase.messaging.Notification;
 import com.google.firebase.messaging.SendResponse;
+import com.google.firebase.messaging.WebpushConfig;
+import com.google.firebase.messaging.WebpushFcmOptions;
+import com.google.firebase.messaging.WebpushNotification;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -29,10 +32,17 @@ public class FcmPushGateway implements PushGateway {
 
     private final FirebaseMessaging messaging;
     private final FcmProperties properties;
+    /** Origin of the Web client (e.g. https://app.example.com); a browser notification opens targetUrl there. */
+    private final String webAppBaseUrl;
 
     public FcmPushGateway(FirebaseMessaging messaging, FcmProperties properties) {
+        this(messaging, properties, null);
+    }
+
+    public FcmPushGateway(FirebaseMessaging messaging, FcmProperties properties, String webAppBaseUrl) {
         this.messaging = messaging;
         this.properties = properties;
+        this.webAppBaseUrl = webAppBaseUrl == null ? "" : webAppBaseUrl.trim().replaceAll("/+$", "");
     }
 
     @Override
@@ -79,7 +89,30 @@ public class FcmPushGateway implements PushGateway {
                                 .setTag(message.notificationId())
                                 .build())
                         .build())
+                .setWebpushConfig(webpushConfig(message))
                 .build();
+    }
+
+    /**
+     * Browser tokens ignore the Android block; this one sets the notification shown by the Web client's service
+     * worker and the page it opens. FCM only accepts an https link, so a local http origin sends none and the
+     * service worker falls back to opening targetUrl itself.
+     */
+    private WebpushConfig webpushConfig(PushMessage message) {
+        WebpushNotification.Builder notification = WebpushNotification.builder()
+                .setTitle(message.title())
+                .setBody(message.body())
+                .setIcon("/icon.png")
+                .setTag(message.notificationId());
+        WebpushConfig.Builder config = WebpushConfig.builder()
+                .putHeader("TTL", Long.toString(properties.ttl().toSeconds()))
+                .putHeader("Urgency", "high")
+                .setNotification(notification.build());
+        String target = message.data().getOrDefault("targetUrl", "/dashboard/client");
+        if (webAppBaseUrl.startsWith("https://")) {
+            config.setFcmOptions(WebpushFcmOptions.withLink(webAppBaseUrl + target));
+        }
+        return config.build();
     }
 
     private PushSendResult toResult(SendResponse response) {

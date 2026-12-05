@@ -50,24 +50,24 @@ class FcmConfigTest {
 
     @Test
     void disabledByFlagNeedsNoCredentials() {
-        assertThat(config.pushGateway(properties(false, null, null)).isEnabled()).isFalse();
+        assertThat(config.pushGateway(properties(false, null, null), "").isEnabled()).isFalse();
     }
 
     @Test
     void enabledWithoutCredentialsTurnsPushOffInsteadOfFailingStartup() {
-        assertThat(config.pushGateway(properties(true, null, null)).isEnabled()).isFalse();
+        assertThat(config.pushGateway(properties(true, null, null), "").isEnabled()).isFalse();
     }
 
     @Test
     void missingCredentialFileTurnsPushOff() {
-        assertThat(config.pushGateway(properties(true, "/does/not/exist.json", null)).isEnabled()).isFalse();
+        assertThat(config.pushGateway(properties(true, "/does/not/exist.json", null), "").isEnabled()).isFalse();
     }
 
     @Test
     void brokenCredentialsTurnPushOffWithoutLoggingThem(CapturedOutput output) {
         String secret = "c2VjcmV0LXZhbHVlLXRoYXQtbXVzdC1ub3QtYmUtbG9nZ2Vk";
 
-        PushGateway gateway = config.pushGateway(properties(true, null, secret));
+        PushGateway gateway = config.pushGateway(properties(true, null, secret), "");
 
         assertThat(gateway.isEnabled()).isFalse();
         assertThat(output.getAll()).doesNotContain(secret).doesNotContain("secret-value");
@@ -78,13 +78,13 @@ class FcmConfigTest {
         Path file = directory.resolve("firebase.json");
         Files.writeString(file, serviceAccountJson());
 
-        assertThat(config.pushGateway(properties(true, file.toString(), null)).isEnabled()).isTrue();
+        assertThat(config.pushGateway(properties(true, file.toString(), null), "").isEnabled()).isTrue();
     }
 
     @Test
     void loadsCredentialsFromBase64() throws Exception {
         String base64 = Base64.getEncoder().encodeToString(serviceAccountJson().getBytes(StandardCharsets.UTF_8));
 
-        assertThat(config.pushGateway(properties(true, null, base64)).isEnabled()).isTrue();
+        assertThat(config.pushGateway(properties(true, null, base64), "").isEnabled()).isTrue();
     }
 }

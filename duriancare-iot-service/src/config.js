@@ -92,6 +92,10 @@ module.exports = {
   port: Number(process.env.PORT || 3001),
   mqttUrl: process.env.MQTT_URL || "mqtt://localhost:1883",
   mqttTopic: process.env.MQTT_TOPIC || "duriancare/devices/+/telemetry",
+  // The service's own broker login (superuser in /internal/mqtt/auth). Defaults to the internal token so a
+  // local stack works without another secret; set MQTT_SERVICE_PASSWORD separately in production.
+  mqttServiceUsername: process.env.MQTT_SERVICE_USERNAME || "duriancare-iot-service",
+  mqttServicePassword: process.env.MQTT_SERVICE_PASSWORD || process.env.INTERNAL_SERVICE_TOKEN || "local-internal-token",
   postgres: {
     host: process.env.POSTGRES_HOST || "localhost",
     port: Number(process.env.POSTGRES_PORT || 5432),
