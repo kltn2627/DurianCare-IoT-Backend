@@ -9,7 +9,7 @@
 
 // Định danh cố định — trùng device_uid đã provision (iot_devices, loại CAMERA) / CAMERA_DEVICE_BINDINGS.
 #define CAMERA_ID             "ESP32-CAM-001"
-#define FIRMWARE_VERSION      "3.1.1"
+#define FIRMWARE_VERSION      "3.1.2"
 
 // Web server debug trong LAN (/capture, /stream:81). Backend KHÔNG gọi cổng này ở chế độ PUSH.
 #define CAMERA_HTTP_PORT      80

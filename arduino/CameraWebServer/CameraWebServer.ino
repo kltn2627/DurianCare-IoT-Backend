@@ -590,6 +590,12 @@ static void captureAndUpload(const char *commandId, const char *reason, bool pre
   }
   sensor_t *sensor = esp_camera_sensor_get();
   bool resized = preview && sensor && sensor->set_framesize(sensor, CAMERA_PREVIEW_SIZE) == 0;
+  // Đang xem trực tiếp thì cảm biến ở LIVE_FRAME_SIZE (320x240): ảnh chụp thật (để AI chẩn đoán) phải về
+  // CAMERA_FRAME_SIZE, nếu không AI nhận ảnh quá nhỏ và không tìm ra lá. Live tự đổi lại ở khung kế tiếp.
+  if (!preview && sensor && sensor->status.framesize != CAMERA_FRAME_SIZE) {
+    sensor->set_framesize(sensor, CAMERA_FRAME_SIZE);
+    Serial.println("[command] Đổi về kích thước chụp đầy đủ trước khi chụp.");
+  }
   // Khung đầu sau khi đổi kích thước/chờ lâu có thể là khung cũ: bỏ.
   for (int i = 0; i < CAMERA_DISCARD_FRAMES; i++) {
     camera_fb_t *old = esp_camera_fb_get();
