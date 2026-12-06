@@ -231,6 +231,11 @@ async function persistCapture({
   return diagnoseCapture({ pool, schema, capture, buffer: buf, filename, deviceId, aiServiceUrl });
 }
 
+/** Stable reason code for a failed AI diagnosis (stored in camera_captures.notes), or null. */
+function aiFailureReason(err) {
+  return /no durian leaf detected/i.test(err?.message ?? "") ? "NO_LEAF_DETECTED" : null;
+}
+
 // AI diagnosis — failure is non-fatal; never crashes the capture flow and never fabricates a result.
 async function diagnoseCapture({ pool, schema, capture, buffer: buf, filename, deviceId, aiServiceUrl }) {
   try {
@@ -248,11 +253,14 @@ async function diagnoseCapture({ pool, schema, capture, buffer: buf, filename, d
     return { ...updated[0], storage: STORAGE_LOCAL };
   } catch (err) {
     console.error("[camera] AI diagnosis failed for capture", capture.id, "—", err.message);
+    // The AI service answers 422 "No durian leaf detected." when the photo has no leaf: keep that reason so
+    // the UI can say "no leaf in the photo" instead of a generic AI failure.
+    const notes = aiFailureReason(err);
     await pool.query(
-      `UPDATE "${schema}".camera_captures SET ai_status = 'FAILED' WHERE id = $1`,
-      [capture.id],
+      `UPDATE "${schema}".camera_captures SET ai_status = 'FAILED', notes = $2 WHERE id = $1`,
+      [capture.id, notes],
     ).catch(() => {});
-    return { ...capture, ai_status: "FAILED" };
+    return { ...capture, ai_status: "FAILED", notes };
   }
 }
 
@@ -308,5 +316,5 @@ async function replaceSchedules({ pool, schema, deviceId, schedules }) {
   return rows;
 }
 
-module.exports = { cameraDownloadLimits, captureAndStore, captureFilePath, drainCaptures, isCompleteJpeg,
+module.exports = { aiFailureReason, cameraDownloadLimits, captureAndStore, captureFilePath, drainCaptures, isCompleteJpeg,
   latestCapture, listCaptures, listSchedules, replaceSchedules, storePushedFrame };
