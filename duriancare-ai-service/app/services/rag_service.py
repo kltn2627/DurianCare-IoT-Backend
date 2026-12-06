@@ -34,6 +34,9 @@ REFUSAL_EN = (
     "treatment, traceability, and farming questions."
 )
 INSUFFICIENT_KNOWLEDGE = "I do not have sufficient agricultural knowledge for this question."
+# Bump when answer generation or the knowledge base changes, so cached answers from the old logic
+# (for example the raw Gemini content-part lists) are not served again.
+ANSWER_CACHE_VERSION = "v5"
 
 VI_KEYWORDS = {
     "sau rieng",
@@ -79,6 +82,48 @@ EN_KEYWORDS = {
     "blight",
 }
 DOMAIN_MARKERS = VI_KEYWORDS | EN_KEYWORDS
+# Farming, pest, sensor and export words (diacritics stripped; matched on normalized text) so questions such as
+# "Nhiệt độ vườn 38 độ có nguy hiểm không?" or "cach tri ray phan trang" are not refused as off-topic.
+FARMING_MARKERS = {
+    "cay", "vuon", "dat", "tuoi", "phan bon", "bon phan", "nhiet do", "do am", "am do", "ray", "rep", "rep sap",
+    "sau duc", "bo tri", "nam", "tia canh", "tia hoa", "tia trai", "ra hoa", "trai", "dau trai", "xuat khau",
+    "vietgap", "globalgap", "ph", "cam bien", "kali", "npk", "bao quan", "cach ly", "vung trong", "xi mu",
+    "than thu", "dom", "chay", "mua mua", "mua kho", "han han", "ngap", "thien dich", "ri6", "monthong",
+    "dona", "huu co", "phan chuong", "tri", "phong tru", "dich hai", "sinh vat", "nong nghiep",
+    "fertiliz", "irrigat", "prune", "pruning", "temperature", "humidity", "soil", "export", "flower", "fruit",
+    "mealybug", "thrips", "borer", "sensor", "algal", "spot", "vietgap", "storage", "crop", "farm",
+}
+
+
+# Other names farmers use for a disease (the catalog keeps one Vietnamese name). Without them a question about
+# "đốm rong tảo" did not match ALGAL_LEAF_SPOT ("Bệnh đốm mắt cua") and retrieved unrelated diseases.
+DISEASE_NAME_ALIASES: dict[str, tuple[str, ...]] = {
+    "ALGAL_LEAF_SPOT": ("đốm rong tảo", "rong tảo", "đốm tảo", "tảo đỏ", "đốm mắt cua", "mắt cua", "cephaleuros"),
+    "LEAF_BLIGHT": ("cháy lá", "khô lá", "rhizoctonia"),
+    "PHOMOPSIS_LEAF_SPOT": ("đốm lá phomopsis", "phomopsis"),
+    "HEALTHY_LEAF": ("la khoe", "lá khỏe", "lá khoẻ", "khoe manh", "khỏe mạnh", "healthy leaf"),
+    "ALLOCARIDARA_ATTACK": ("rầy phấn", "rầy phấn trắng", "rầy chích hút", "bọ chích hút", "allocaridara"),
+}
+
+
+def llm_response_text(response: Any) -> str:
+    """Plain answer text of a LangChain chat response.
+
+    Newer Gemini models return ``content`` as a list of parts (text parts plus thinking signatures)
+    instead of a string; printing that list showed raw ``[{'type': 'text', ...}]`` in the chat.
+    """
+    content = getattr(response, "content", response)
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for part in content:
+            if isinstance(part, str):
+                parts.append(part)
+            elif isinstance(part, dict) and part.get("type", "text") == "text" and isinstance(part.get("text"), str):
+                parts.append(part["text"])
+        return "".join(parts).strip()
+    return ""
 
 
 class RagInitializationError(RuntimeError):
@@ -339,7 +384,7 @@ class RagService:
                 and self._is_follow_up_question(normalized_question, language)
             )
         ):
-            answer = self._localized_refusal(normalized_question)
+            answer = self._localized_refusal(question)
             sources = ["DurianCare Assistant"]
             self._cache_set(cache_key, answer, sources)
             self._save_conversation_memory(
@@ -356,10 +401,18 @@ class RagService:
             )
             return answer, sources
 
+        # The disease from earlier turns carries over only when this question refers back to it; otherwise a
+        # new question ("Mã số vùng trồng là gì?") inherited the previous disease, its plan and its sources.
+        explicit_codes = self._resolve_disease_codes(question, predicted_disease, [])
+        carried_codes = (
+            memory_disease_codes
+            if not explicit_codes and self._is_follow_up_question(normalized_question, language)
+            else []
+        )
         disease_codes = self._resolve_disease_codes(
             question,
             predicted_disease,
-            memory_disease_codes,
+            carried_codes,
         )
         recommendation, bundle_sources = self._build_structured_knowledge(disease_codes)
         retrieved_hits = self._retrieve_chunks(question, disease_codes)
@@ -1222,8 +1275,7 @@ class RagService:
                 ),
             ]
         )
-        answer = getattr(response, "content", "") or str(response)
-        return str(answer).strip() or INSUFFICIENT_KNOWLEDGE
+        return llm_response_text(response) or INSUFFICIENT_KNOWLEDGE
 
     def _compose_fallback_answer(
         self,
@@ -1458,6 +1510,9 @@ class RagService:
                 score += 3.0
             if self._normalize(str(disease.get("scientific_name") or "")) in normalized_question:
                 score += 2.0
+            if any(self._normalize(alias) in normalized_question
+                   for alias in DISEASE_NAME_ALIASES.get(str(disease.get("code") or ""), ())):
+                score += 6.0
             if score > 0:
                 candidates.append((score, disease["code"]))
 
@@ -1761,6 +1816,13 @@ class RagService:
         return REFUSAL_VI
 
     def _append_sources(self, answer: str, sources: list[str], language: str) -> str:
+        # Gemini sometimes ends with its own "Nguồn tham khảo" list; drop it so the answer has one source list.
+        answer = re.split(
+            r"\n\s*(?:#+\s*|\*\*)?(?:Nguồn tham khảo|Sources|References)\s*:?\s*(?:\*\*)?\s*:?\s*\n",
+            answer,
+            maxsplit=1,
+            flags=re.IGNORECASE,
+        )[0].rstrip()
         unique_sources = self._dedupe_sources(sources)
         if not unique_sources:
             return answer
@@ -1803,7 +1865,7 @@ class RagService:
             digest.update(predicted_disease.strip().lower().encode("utf-8"))
         if conversation_key:
             digest.update(conversation_key.strip().lower().encode("utf-8"))
-        return digest.hexdigest()
+        return f"rag-answer:{ANSWER_CACHE_VERSION}:{digest.hexdigest()}"
 
     def _normalize(self, text: str) -> str:
         normalized = unicodedata.normalize("NFKD", text or "")
@@ -1951,7 +2013,6 @@ class RagService:
     ) -> list[str]:
         candidates: list[tuple[float, str]] = []
         normalized_question = self._normalize(question)
-        question_tokens = self._tokenize(question)
 
         for disease_code in memory_disease_codes or []:
             normalized_memory = self._normalize(disease_code)
@@ -1989,10 +2050,9 @@ class RagService:
                     for field in ("code", "vietnamese_name", "english_name", "scientific_name", "disease_summary")
                 )
             )
+            # Only explicit mentions count: generic words such as "lá" or "sầu riêng" appear in every
+            # disease summary and used to tag every question with three diseases.
             score = 0.0
-            for token in question_tokens:
-                if token and token in haystack:
-                    score += 1.0
             code = self._normalize(str(disease.get("code") or ""))
             vietnamese = self._normalize(str(disease.get("vietnamese_name") or ""))
             english = self._normalize(str(disease.get("english_name") or ""))
@@ -2005,6 +2065,9 @@ class RagService:
                 score += 4.0
             if scientific and scientific in normalized_question:
                 score += 2.0
+            if any(self._normalize(alias) in normalized_question
+                   for alias in DISEASE_NAME_ALIASES.get(str(disease.get("code") or ""), ())):
+                score += 6.0
             if score:
                 candidates.append((score, str(disease["code"])))
 
@@ -2069,31 +2132,22 @@ class RagService:
         if not self._chunks:
             return []
 
-        candidate_indices = [
-            index
-            for index, chunk in enumerate(self._chunks)
-            if self._metadata_matches(disease_codes, {
-                "disease": chunk.disease,
-                "topic": chunk.topic,
-                "source": chunk.source,
-                "title": chunk.title,
-                "section": chunk.section,
-            })
-        ]
-        if not candidate_indices:
-            candidate_indices = list(range(len(self._chunks)))
+        # Chunks about the diseases named in the question get a boost, but the whole knowledge base stays
+        # searchable: a question can name a disease and still need cultivation, export or pest documents.
+        def disease_boost(metadata: dict[str, Any]) -> float:
+            if disease_codes and self._metadata_matches(disease_codes, metadata):
+                return 1.5
+            return 0.0
 
         combined_scores: dict[str, float] = defaultdict(float)
         if self._vector_store is not None and self._embeddings is not None:
             try:
                 results = self._vector_store.similarity_search_with_relevance_scores(
                     question,
-                    k=min(max(self.settings.rag_top_k * 2, 4), len(self._chunks)),
+                    k=min(max(self.settings.rag_top_k * 3, 8), len(self._chunks)),
                 )
                 for rank, (document, score) in enumerate(results):
                     metadata = document.metadata or {}
-                    if not self._metadata_matches(disease_codes, metadata):
-                        continue
                     chunk_id = str(metadata.get("chunk_id") or "")
                     if not chunk_id:
                         continue
@@ -2104,19 +2158,35 @@ class RagService:
         if self._bm25 is not None:
             try:
                 scores = self._bm25.get_scores(self._tokenize(question))
+                top_score = max(scores) if len(scores) else 0.0
                 ranked = sorted(
-                    ((index, score) for index, score in enumerate(scores) if index in candidate_indices),
+                    ((index, score) for index, score in enumerate(scores) if score > 0),
                     key=lambda item: item[1],
                     reverse=True,
-                )[: self.settings.rag_top_k * 2]
+                )[: self.settings.rag_top_k * 3]
                 for rank, (index, score) in enumerate(ranked):
                     chunk = self._chunks[index]
-                    combined_scores[chunk.chunk_id] += float(score) * 0.35 + (1.0 / (rank + 1))
+                    relative = float(score) / top_score if top_score else 0.0
+                    combined_scores[chunk.chunk_id] += relative * 1.2 + (1.0 / (rank + 1))
             except Exception as exception:
                 logger.warning("Keyword retrieval failed: %s", exception)
 
+        if disease_codes:
+            for chunk in self._chunks:
+                boost = disease_boost({
+                    "disease": chunk.disease,
+                    "topic": chunk.topic,
+                    "source": chunk.source,
+                    "title": chunk.title,
+                    "section": chunk.section,
+                })
+                if boost and chunk.chunk_id in combined_scores:
+                    combined_scores[chunk.chunk_id] += boost
+                elif boost:
+                    combined_scores[chunk.chunk_id] += boost * 0.5
+
         if not combined_scores:
-            for index in candidate_indices[: self.settings.rag_top_k]:
+            for index in range(min(self.settings.rag_top_k, len(self._chunks))):
                 chunk = self._chunks[index]
                 combined_scores[chunk.chunk_id] = 1.0 / (index + 1)
 
@@ -2228,8 +2298,7 @@ class RagService:
                 ),
             ]
         )
-        answer = getattr(response, "content", "") or str(response)
-        return str(answer).strip() or INSUFFICIENT_KNOWLEDGE
+        return llm_response_text(response) or INSUFFICIENT_KNOWLEDGE
 
     def _compose_fallback_answer(
         self,
@@ -2337,7 +2406,7 @@ class RagService:
             digest.update(predicted_disease.strip().lower().encode("utf-8"))
         if conversation_key:
             digest.update(conversation_key.strip().lower().encode("utf-8"))
-        return digest.hexdigest()
+        return f"rag-answer:{ANSWER_CACHE_VERSION}:{digest.hexdigest()}"
 
     def _cache_get(self, cache_key: str) -> dict[str, Any] | None:
         if self._cache_client is not None:
@@ -2604,34 +2673,22 @@ class RagService:
         return "\n".join(lines)
 
     def _is_follow_up_question(self, normalized_question: str, language: str) -> bool:
-        if not normalized_question:
+        """True when the question points back at the previous turn ("bệnh này", "thuốc đó", "còn ...", "it").
+
+        Length alone is not a signal: most farmer questions are short and stand on their own.
+        """
+        padded = f" {self._normalize(normalized_question)} "
+        if not padded.strip():
             return False
-        follow_up_markers = {
-            "should i",
-            "should we",
-            "what about",
-            "and now",
-            "this one",
-            "that one",
-            "today",
-            "spray",
-            "spraying",
-            "dose",
-            "dosage",
-            "follow up",
-            "co nen",
-            "nen",
-            "hom nay",
-            "phun",
-            "bon",
-            "tuoi",
-            "xu ly",
-            "lam sao",
-            "ban co the",
-        }
-        if any(marker in normalized_question for marker in follow_up_markers):
-            return True
-        return language in {"vi", "mixed"} and len(normalized_question.split()) <= 8
+        follow_up_markers = (
+            "should i", "should we", "what about", "and now", "this one", "that one", "this disease",
+            " it ", " this ", " that ", "follow up", "dose", "dosage",
+            " co nen ", " benh nay ", " benh do ", " benh tren ", " cai nay ", " cai do ", " no ",
+            " thuoc do ", " thuoc nay ", " thuoc tren ", " truong hop nay ", " cay nay ", " la nay ",
+            " vay ", " the thi ", " con ", " lieu luong ", " phun may lan ", " bao lau ",
+            " ban co the ", " giai thich them ", " chi tiet hon ",
+        )
+        return any(marker in padded for marker in follow_up_markers)
 
     def clear_cache(self) -> dict[str, Any]:
         self._memory_cache.clear()
@@ -3107,28 +3164,21 @@ class RagService:
         return "agricultural_knowledge"
 
     def _infer_disease(self, text: str, filename: str) -> str | None:
-        normalized = self._normalize(f"{filename} {text[:4000]}")
-        ranked: list[tuple[float, str]] = []
-        for disease in self._disease_catalog:
-            haystack = self._normalize(
-                " ".join(
-                    str(disease.get(field) or "")
-                    for field in ("code", "vietnamese_name", "english_name", "scientific_name", "disease_summary")
-                )
-            )
-            score = 0.0
-            for token in self._tokenize(normalized):
-                if token and token in haystack:
-                    score += 1.0
-            if score:
-                ranked.append((score, str(disease["code"])))
-        if not ranked:
-            return None
-        ranked.sort(key=lambda item: item[0], reverse=True)
-        return ranked[0][1]
+        # A document belongs to a disease only when it says so ("**Disease code:** LEAF_BLIGHT") or its file
+        # name is the disease. Word overlap tagged every cultivation, export and regulation file as a disease.
+        known = {str(disease.get("code") or "").upper() for disease in self._disease_catalog}
+        match = re.search(r"Disease code:\**\s*([A-Z_]+)", text[:4000])
+        if match and match.group(1).upper() in known:
+            return match.group(1).upper()
+        stem = self._normalize(Path(filename).stem.replace("-", " ").replace("_", " "))
+        for code in known:
+            if code and stem == self._normalize(code.replace("_", " ")):
+                return code
+        return None
 
     def _normalize(self, text: str) -> str:
-        normalized = unicodedata.normalize("NFKD", text or "")
+        normalized = (text or "").replace("đ", "d").replace("Đ", "D")
+        normalized = unicodedata.normalize("NFKD", normalized)
         normalized = "".join(ch for ch in normalized if not unicodedata.combining(ch))
         normalized = normalized.lower()
         normalized = re.sub(r"[^a-z0-9\s]+", " ", normalized)
@@ -3140,8 +3190,15 @@ class RagService:
 
     def _detect_language(self, text: str) -> str:
         normalized = self._normalize(text)
-        vi_hits = sum(1 for keyword in VI_KEYWORDS if keyword in normalized)
-        en_hits = sum(1 for keyword in EN_KEYWORDS if keyword in normalized)
+        padded = f" {normalized} "
+
+        def present(keyword: str) -> bool:
+            # Whole-word match: "la" (lá) must not match inside "algal" and turn an English question Vietnamese.
+            marker = self._normalize(keyword)
+            return bool(marker) and f" {marker} " in padded
+
+        vi_hits = sum(1 for keyword in {self._normalize(k) for k in VI_KEYWORDS} if present(keyword))
+        en_hits = sum(1 for keyword in EN_KEYWORDS if present(keyword))
         if vi_hits and en_hits:
             return "mixed"
         if vi_hits > en_hits:
@@ -3154,7 +3211,18 @@ class RagService:
         return "en"
 
     def _is_domain_question(self, normalized_question: str) -> bool:
-        return any(keyword in normalized_question for keyword in DOMAIN_MARKERS)
+        padded = f" {self._normalize(normalized_question)} "
+        for keyword in DOMAIN_MARKERS | FARMING_MARKERS:
+            marker = self._normalize(keyword)
+            if not marker:
+                continue
+            # Short words must match a whole token ("ph" must not match "phan"); longer ones may be prefixes.
+            if len(marker) < 5:
+                if f" {marker} " in padded:
+                    return True
+            elif marker in padded:
+                return True
+        return False
 
     def _estimate_tokens(self, text: str) -> int:
         return max(1, len(self._tokenize(text)))

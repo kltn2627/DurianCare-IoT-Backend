@@ -1,4 +1,4 @@
-# Bệnh đốm mắt cua
+# Bệnh đốm mắt cua (đốm rong tảo, đốm tảo)
 
 - **Disease code:** ALGAL_LEAF_SPOT
 - **English name:** Algal leaf spot
