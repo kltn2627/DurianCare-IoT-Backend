@@ -81,9 +81,10 @@ Rules: `GET /api/iot/alert-rules?farmId&cultivationAreaId` (read access) · `POS
 (manage access). Body: `metric` (`TEMPERATURE|HUMIDITY|SOIL_MOISTURE|LIGHT`), `minValue`, `maxValue`, `hysteresis`,
 `severity` (`INFO|WARNING|CRITICAL`), `enabled`, `notify`, scope `farmId` + optional `cultivationAreaId` / `deviceId`.
 
-- Precedence per metric: device > zone > farm > service default (`IOT_TEMPERATURE_*`, `IOT_HUMIDITY_*`, `IOT_LIGHT_*`;
-  no default for soil moisture). A disabled specific rule switches that metric off (open alerts closed silently).
-- HTTP readings are evaluated when the farm has its own rules for the device or `IOT_HTTP_TELEMETRY_ALERTS_ENABLED=true`;
+- Thresholds are fixed for every farm: temperature 15–38 °C, air humidity 45–95 %, soil moisture 60–85 %
+  (`IOT_TEMPERATURE_*`, `IOT_HUMIDITY_*`, `IOT_SOIL_MOISTURE_*`, `IOT_LIGHT_*`). The Web and Mobile clients no longer
+  offer a rule form; rules stored through the API are kept but not used for alerts.
+- HTTP readings are evaluated when `IOT_HTTP_TELEMETRY_ALERTS_ENABLED=true`;
   MQTT readings are always evaluated. A device config with `alertsEnabled=false` opens no threshold alerts.
 - Events (`iot_alerts`): `ALERTING` (≈OPEN) → `ACKNOWLEDGED` (≈ACKED, `POST /api/iot/alerts/{id}/acknowledge`) →
   `RECOVERED` (≈RESOLVED). One open episode per device+type (unique index over ALERTING|ACKNOWLEDGED); an acknowledged

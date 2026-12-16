@@ -32,6 +32,7 @@ const {
 const { connectWithRetry } = require("./kafkaConnect");
 const { recordDeviceSeen, httpTelemetryEvent } = require("./telemetryRegistry");
 const { ensureTelemetryProvenanceSchema } = require("./telemetryProvenance");
+const { soilVisibility } = require("./telemetryProvenance");
 const { startLiveSoilFill } = require("./liveSoilFill");
 const { applySensorQuality, ensureSensorQualitySchema, hasDiagnosis, parseSensorQuality } = require("./sensorQuality");
 const { TOKEN_HEADER, authenticateSensor, ensureDeviceAuthSchema } = require("./devices/deviceAuth");
@@ -44,7 +45,6 @@ const {
   effectiveChecks,
   ensureDeviceLifecycleSchema,
   excludeTestAndDeletedDevices,
-  loadRulesForDevice,
   pendingConfigFor
 } = require("./devices/deviceLifecycle");
 
@@ -406,12 +406,14 @@ app.get("/api/v1/sensors/history", async (request, response) => {
       conditions.push(`"timestamp" <= $${params.length}`);
     }
 
+    const visible = soilVisibility(config.simulatedSoilEnabled);
+    conditions.push(visible.rows);
     const where =
       conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     params.push(limit, offset);
 
     const result = await pool.query(
-      `SELECT id, device_id, temperature, humidity, soil_moisture, "timestamp", source, soil_raw, soil_status, dht_status
+      `SELECT id, device_id, temperature, humidity, ${visible.soil} AS soil_moisture, "timestamp", source, soil_raw, soil_status, dht_status
        FROM ${telemetryTable}
        ${where}
        ORDER BY "timestamp" DESC
@@ -494,22 +496,20 @@ async function handleTelemetry(topic, payload) {
 const THRESHOLD_ALERT_TYPES = Object.keys(METRICS).flatMap((metric) => [`${metric}_HIGH`, `${metric}_LOW`]);
 
 /**
- * Effective rules: device > zone > farm > service default. `force` evaluates even without
- * farm-defined rules (MQTT path, or HTTP with IOT_HTTP_TELEMETRY_ALERTS_ENABLED). A device whose
+ * Every farm uses the fixed service thresholds (config.iotThresholds); stored per-farm rules are ignored.
+ * `force`: MQTT path, or HTTP with IOT_HTTP_TELEMETRY_ALERTS_ENABLED. A device whose
  * configuration turns alerts off has its open threshold alerts closed and none opened.
  */
 async function evaluateAlertsForDevice(device, telemetry, { force = false } = {}) {
-  if (!device) return;
+  if (!device || !force) return;
   try {
-    const rules = await loadRulesForDevice(pool, postgresSchema, device);
-    const { checks, disabledMetrics, explicit } = effectiveChecks(device, rules, config.iotThresholds);
-    if (!force && !explicit) return;
+    const { checks } = effectiveChecks(device, [], config.iotThresholds);
     const alertsOn = await deviceAlertsEnabled(pool, postgresSchema, device);
     await evaluateTelemetryAlerts({
       alertsTable,
       checks: alertsOn ? checks : [],
       device,
-      disabledTypes: alertsOn ? disabledMetrics.flatMap((m) => [`${m}_HIGH`, `${m}_LOW`]) : THRESHOLD_ALERT_TYPES,
+      disabledTypes: alertsOn ? [] : THRESHOLD_ALERT_TYPES,
       farmAccessClient,
       notificationPolicy: config.notificationPolicy,
       notificationPublisher,
@@ -648,7 +648,7 @@ async function start() {
   });
 
   // Demo aid: labelled simulated soil moisture while a device's soil probe gives no valid value.
-  if (process.env.IOT_LIVE_SOIL_FILL !== "false") {
+  if (config.simulatedSoilEnabled) {
     liveSoilFill = startLiveSoilFill(pool, { schema: postgresSchema, devicesTable });
   }
 

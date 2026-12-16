@@ -43,3 +43,11 @@ test("does nothing when every device has a real soil value", async () => {
     { runs: new Map() });
   assert.deepEqual(result, { devices: 0, inserted: 0 });
 });
+
+test("simulated soil is off by default and hidden from history reads", () => {
+  const { simulatedSoilEnabled } = require("../src/config");
+  const { soilVisibility } = require("../src/telemetryProvenance");
+  assert.equal(simulatedSoilEnabled, false);
+  assert.match(soilVisibility(false).soil, /CASE WHEN source = 'DEVICE'/);
+  assert.deepEqual(soilVisibility(true), { soil: "soil_moisture", rows: "TRUE" });
+});

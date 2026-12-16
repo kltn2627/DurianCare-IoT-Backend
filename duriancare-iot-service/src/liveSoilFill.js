@@ -7,7 +7,7 @@
 // Rows use source='SYNTHETIC_BACKFILL' + a telemetry_backfill_runs audit row (method below), exactly like
 // the historical backfill: they never touch last_seen_at, never publish to Kafka, never raise alerts, and
 // the clients draw them as dashed "mô phỏng" series. A genuine soil reading always wins: nothing is
-// written for a device that measured soil within the freshness window. Disable with IOT_LIVE_SOIL_FILL=false.
+// written for a device that measured soil within the freshness window. Off unless IOT_LIVE_SOIL_FILL=true.
 const crypto = require("node:crypto");
 const { SOURCE_DEVICE, SOURCE_SYNTHETIC } = require("./telemetryProvenance");
 

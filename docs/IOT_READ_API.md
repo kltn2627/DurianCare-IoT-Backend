@@ -144,6 +144,7 @@ Threshold defaults are centralized in config:
 
 - `IOT_TEMPERATURE_HIGH`, `IOT_TEMPERATURE_LOW`
 - `IOT_HUMIDITY_HIGH`, `IOT_HUMIDITY_LOW`
+- `IOT_SOIL_MOISTURE_HIGH`, `IOT_SOIL_MOISTURE_LOW`
 - `IOT_LIGHT_HIGH`, `IOT_LIGHT_LOW`
 
 Alert lifecycle:

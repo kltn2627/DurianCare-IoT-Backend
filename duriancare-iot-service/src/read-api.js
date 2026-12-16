@@ -9,6 +9,8 @@ const BUCKET_STEPS_SECONDS = [60, 300, 600, 1800, 3600, 10800, 21600, 43200, 864
 // Buckets align to Vietnam (UTC+7) midnight so daily buckets match the farm's calendar days.
 const BUCKET_ORIGIN = "2000-01-01T00:00:00+07:00";
 const { connectivityForDevice } = require("./alert-engine");
+const { simulatedSoilEnabled } = require("./config");
+const { soilVisibility } = require("./telemetryProvenance");
 
 function registerReadApi(app, dependencies) {
   const {
@@ -329,12 +331,14 @@ function registerReadApi(app, dependencies) {
       const device = await findDevice(pool, devicesTable, telemetryTable, request.params.identifier);
       await requireDeviceAccess(farmAccessClient, actor, device);
       const range = parseHistoryRange(request.query);
+      const visible = soilVisibility(simulatedSoilEnabled);
       const result = await pool.query(
-        `SELECT id, device_id, temperature, humidity, light, soil_moisture, "timestamp", received_at, source, soil_raw, soil_status, dht_status
+        `SELECT id, device_id, temperature, humidity, light, ${visible.soil} AS soil_moisture, "timestamp", received_at, source, soil_raw, soil_status, dht_status
          FROM ${telemetryTable}
          WHERE LOWER(device_id) = LOWER($1)
            AND "timestamp" >= $2
            AND "timestamp" <= $3
+           AND ${visible.rows}
          ORDER BY "timestamp" ASC, received_at ASC
          LIMIT $4`,
         [device.device_uid, range.from, range.to, range.limit]
@@ -380,6 +384,7 @@ function registerReadApi(app, dependencies) {
  */
 async function bucketedHistory(pool, telemetryTable, device, query, healthConfig) {
   const range = parseBucketRange(query);
+  const visible = soilVisibility(simulatedSoilEnabled);
   const result = await pool.query(
     `SELECT
        date_bin(make_interval(secs => $4), "timestamp", $5::timestamptz) AS bucket_start,
@@ -391,17 +396,19 @@ async function bucketedHistory(pool, telemetryTable, device, query, healthConfig
        AVG(humidity) AS humidity_avg,
        MIN(humidity) AS humidity_min,
        MAX(humidity) AS humidity_max,
-       AVG(soil_moisture) AS soil_moisture_avg,
-       MIN(soil_moisture) AS soil_moisture_min,
-       MAX(soil_moisture) AS soil_moisture_max,
+       AVG(${visible.soil}) AS soil_moisture_avg,
+       MIN(${visible.soil}) AS soil_moisture_min,
+       MAX(${visible.soil}) AS soil_moisture_max,
+       AVG(soil_raw) FILTER (WHERE soil_status = 'UNCALIBRATED') AS soil_raw_avg,
        AVG(light) AS light_avg,
-       COUNT(*) FILTER (WHERE soil_moisture < 60)::int AS dry_count,
-       COUNT(*) FILTER (WHERE soil_moisture >= 60 AND soil_moisture <= 85)::int AS optimal_count,
-       COUNT(*) FILTER (WHERE soil_moisture > 85)::int AS wet_count
+       COUNT(*) FILTER (WHERE ${visible.soil} < 60)::int AS dry_count,
+       COUNT(*) FILTER (WHERE ${visible.soil} >= 60 AND ${visible.soil} <= 85)::int AS optimal_count,
+       COUNT(*) FILTER (WHERE ${visible.soil} > 85)::int AS wet_count
      FROM ${telemetryTable}
      WHERE LOWER(device_id) = LOWER($1)
        AND "timestamp" >= $2
        AND "timestamp" <= $3
+       AND ${visible.rows}
      GROUP BY 1, 2
      ORDER BY 1 ASC, 2 ASC`,
     [device.device_uid, range.from, range.to, range.bucketSeconds, BUCKET_ORIGIN]
@@ -455,6 +462,8 @@ function toBucketResponse(row, bucketSeconds) {
     soilMoisture: roundOrNull(row.soil_moisture_avg),
     soilMoistureMax: roundOrNull(row.soil_moisture_max),
     soilMoistureMin: roundOrNull(row.soil_moisture_min),
+    // Average raw signal of a working probe without calibration: the clients turn it into an approximate %.
+    soilRaw: roundOrNull(row.soil_raw_avg),
     soilStatusCounts: {
       DRY_WARNING: Number(row.dry_count || 0),
       OPTIMAL: Number(row.optimal_count || 0),
@@ -977,6 +986,7 @@ function toTelemetryResponse(row) {
 }
 
 function estimatedSoil(value, measuredAt) {
+  if (!simulatedSoilEnabled) return null;
   const number = numberOrNull(value);
   if (number === null) return null;
   return { value: number, unit: "%", measuredAt: toIsoOrNull(measuredAt), source: "SYNTHETIC_BACKFILL",

@@ -150,6 +150,7 @@ function sameHash(a, b) {
 const DEFAULT_RULES = (thresholds) => [
   { metric: "TEMPERATURE", min: thresholds.temperatureLow, max: thresholds.temperatureHigh },
   { metric: "HUMIDITY", min: thresholds.humidityLow, max: thresholds.humidityHigh },
+  { metric: "SOIL_MOISTURE", min: thresholds.soilMoistureLow, max: thresholds.soilMoistureHigh },
   { metric: "LIGHT", min: thresholds.lightLow, max: thresholds.lightHigh },
 ];
 
