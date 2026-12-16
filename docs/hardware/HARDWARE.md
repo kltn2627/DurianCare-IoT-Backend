@@ -37,7 +37,7 @@ They are drawn as two independent boards; no GPIO or firmware is shared.
 | U1 | ESP32 dev board (ESP32-D0WD-V3) | MCU, Wi-Fi | — | USB 5 V → on-board 3V3 regulator (assumed) | esptool chip ID; compiles/flashes as `esp32` | Chip **verified**; board variant (DevKit V1 30-pin?) **unverified** |
 | S1 | DHT22 / AM2302 | Air temperature + humidity | GPIO18, 1-wire digital | 3V3 (assumed) | `#define DHTPIN 18`, `DHTTYPE DHT22`; real readings 33 °C / 81 % on 22/10/2026 | **Verified working**; supply pin and module vs bare sensor unverified |
 | R1 | 10 kΩ | DATA pull-up | GPIO18 ↔ 3V3 | — | required by DHT22 datasheet; many breakout modules include it | **Unverified** (may already be on the module) |
-| S2 | Soil moisture probe, YL-69 + comparator board (per report B) | Soil moisture (analog) | AO → GPIO34 (ADC1_CH6); DO unused | must be 3V3 | `#define SOIL_PIN 34`, `analogRead`, map 3200→0 %, 1200→100 % | Pin **verified in firmware**; readings suspicious (raw = 0 almost always, one raw 1566) → wiring/power to check |
+| S2 | Capacitive Soil Moisture Sensor v1.2 (3 pins, no LM393; replaced the YL-69 of report B) | Soil moisture (analog) | AOUT → GPIO34 (ADC1_CH6) | must be 3V3 | `#define SOIL_PIN 34`, `analogRead`, sends `soil_raw`; percent only after calibration (`SOIL_CALIBRATED`) | Pin **verified in firmware**; readings suspicious (raw = 0 almost always, one raw 1566) → wiring/power to check |
 | U2 | AI-Thinker ESP32-CAM + OV2640 + PSRAM | Field camera | camera DVP bus fixed on board (table §3); flash LED GPIO4 | 5 V, ≥ 1 A recommended (assumed; 500 mA is the bare minimum) | board_config/camera_pins; backend received snapshots | Board pin map **verified indirectly** (images captured); OV2640 per report B, sensor PID not read |
 | J1 | USB-UART programmer (ESP32-CAM-MB or USB-TTL) | Flashing U2 | U0R/GPIO3, U0T/GPIO1, IO0→GND during flash | 5 V | U2 was flashed earlier | Adapter type **unverified** |
 | — | Light sensor (LDR) | — | — | — | backend has a `light` column; no firmware reads it | **Not present** |
@@ -51,7 +51,7 @@ They are drawn as two independent boards; no GPIO or firmware is shared.
 | U1 pin | Net | To | Direction | Notes |
 |---|---|---|---|---|
 | GPIO18 | DHT_DATA | S1 DATA (+ R1 to 3V3 if needed) | bidirectional 1-wire | not a strapping pin |
-| GPIO34 | SOIL_AO | S2 AO | analog in | ADC1_CH6, input-only, works with Wi-Fi on (ADC2 would not); 0–3.3 V max |
+| GPIO34 | SOIL_AO | S2 AOUT | analog in | ADC1_CH6, input-only, works with Wi-Fi on (ADC2 would not); 0–3.3 V max |
 | 3V3 | +3V3 | S1 VCC, S2 VCC, R1 | power out | from board regulator (assumed) |
 | GND | GND | S1 GND, S2 GND | — | common ground |
 | VIN / 5V | +5V | USB | power in | unverified |
@@ -72,14 +72,14 @@ No external sensor is attached to U2: almost every free GPIO is taken by the cam
 
 | Check | Result |
 |---|---|
-| Logic levels | U1 is 3.3 V. DHT22 at 3.3 V: OK. S2 AO must stay ≤ 3.3 V → power S2 from 3V3, **not** 5 V. |
+| Logic levels | U1 is 3.3 V. DHT22 at 3.3 V: OK. S2 AOUT must stay ≤ 3.3 V → power S2 from 3V3, **not** 5 V. |
 | ADC choice | GPIO34 is ADC1 — usable while Wi-Fi is on. ESP32 ADC is non-linear near the rails; the firmware's 3200/1200 calibration is empirical. |
 | Strapping pins | GPIO18 and GPIO34 are not strapping pins. U2: GPIO0 (XCLK) must be pulled low only when flashing. |
 | GPIO conflicts | None on U1. Report B's GPIO23/GPIO35 are unused by the current firmware. U2 GPIO18 is a camera data line — another reason not to share firmware/pins between the boards. |
 | I2C | Not used by either device (the camera's SCCB on 26/27 is internal). No address conflicts. |
 | Power | U2 brown-outs are common below ~500 mA at 5 V with Wi-Fi + camera (+ flash LED); a dedicated 5 V ≥ 1 A supply is recommended. |
 | 3V3 sharing | U1 has a single 3V3 pin feeding both S1 and S2, so a split point (breadboard rail, Y-lead or solder joint) must exist — how it is done is unverified (J1 in Rev B). |
-| Suspicious data | S2 raw ≈ 0 in nearly every reading → AO shorted to GND, VCC missing, probe dry and module inverted, or wrong pin. Check with a multimeter before the hardware test phase. |
+| Suspicious data | S2 raw ≈ 0 in nearly every reading → AOUT shorted to GND, VCC missing, or wrong pin. Check with a multimeter before the hardware test phase. |
 
 ## 5. BOM (only parts with evidence; quantities per device)
 
@@ -88,7 +88,7 @@ No external sensor is attached to U2: almost every free GPIO is taken by the cam
 | U1 | ESP32 development board (ESP32-D0WD-V3) | 1 | verified chip |
 | S1 | DHT22 / AM2302 temperature-humidity sensor | 1 | verified (firmware + data) |
 | R1 | Resistor 10 kΩ, 1/4 W | 0–1 | only if S1 is a bare sensor |
-| S2 | Soil moisture probe YL-69 + comparator module | 1 | firmware-verified, wiring to check |
+| S2 | Capacitive Soil Moisture Sensor v1.2 | 1 | firmware-verified, wiring to check |
 | U2 | AI-Thinker ESP32-CAM (OV2640, PSRAM) | 1 | verified indirectly |
 | J1 | ESP32-CAM-MB or USB-TTL 3.3 V adapter | 1 | unverified |
 | P1 / P2 | USB 5 V supplies / cables | 2 | unverified |
@@ -111,7 +111,7 @@ No firmware was changed to make the drawing consistent.
 
 1. Exact board for esp32-01: DevKit V1 (30-pin), DevKitC (38-pin) or another? (photo of the board is enough)
 2. Is the DHT22 a 3-pin module (pull-up on board) or a 4-pin bare sensor? Which pin feeds its VCC: 3V3 or 5V?
-3. Soil module VCC: 3V3 or 5V? Is AO really on GPIO34? (raw ≈ 0 in the logs)
+3. Soil module VCC: 3V3 or 5V? Is AOUT really on GPIO34? (raw ≈ 0 in the logs)
 4. Does a rain sensor or light sensor physically exist?
 5. How is the ESP32-CAM powered and flashed (ESP32-CAM-MB, USB-TTL, external 5 V adapter)?
 6. Any extra parts (enclosure, solar/battery, regulators) that should be in the BOM?
@@ -128,6 +128,6 @@ No firmware was changed to make the drawing consistent.
 
 ## 9. Hardware test phase (next)
 
-Sensor node: measure 3V3/GND at S1 and S2, AO voltage dry vs. wet, confirm GPIO34 wiring, recalibrate the
+Sensor node: measure 3V3/GND at S1 and S2, AOUT voltage dry vs. wet, confirm GPIO34 wiring, recalibrate the
 3200/1200 constants, flash sketch 1.3.0 (MAC check first) and confirm `config_version` acknowledgements.
 Camera: follow `../CAMERA_HARDWARE_TEST_PLAN.md`.

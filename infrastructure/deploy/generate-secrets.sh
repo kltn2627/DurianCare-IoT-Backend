@@ -8,7 +8,8 @@ ENV_FILE=.env
 
 random_secret() {
   # URL/HOCON-safe characters only (secrets end up in URLs and in EMQX's HOCON config).
-  openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c "${1:-40}"
+  # 192 characters before filtering, so 64 always remain (the auth service rejects a shorter JWT secret).
+  openssl rand -base64 144 | tr -d '\n' | tr -dc 'A-Za-z0-9' | head -c "${1:-40}"
 }
 
 count=0

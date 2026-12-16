@@ -12,8 +12,7 @@
 | W4 | U1 GND (phải) | S1 GND (−) | `GND` | có | có | bắt buộc về điện, cách nối chưa kiểm tra |
 | W5 | U1 GND (trái) | S2 GND | `GND` | có | có | bắt buộc về điện, cách nối chưa kiểm tra |
 | W6 | U1 D18 / GPIO18 | S1 DATA (OUT) | `DHT_DATA` | có | có | đã xác minh (firmware) |
-| W7 | U1 D34 / GPIO34 | S2 AO | `SOIL_AO` | có | có | đã xác minh (firmware) |
-| W8 | S2 Đầu dò +/− | P1 2 cực | `PROBE` | có | có | CẦN XÁC NHẬN |
+| W7 | U1 D34 / GPIO34 | S2 AOUT | `SOIL_AO` | có | có | đã xác minh (firmware) |
 | W9 | PS1 USB 5 V | U1 micro-USB | `+5V_USB` | có | có | CẦN XÁC NHẬN |
 | C1 | J2 5V | U2 5V | `+5V` | có | có | CẦN XÁC NHẬN |
 | C2 | J2 GND | U2 GND (cạnh 5V) | `GND` | có | có | bắt buộc về điện, cách nối chưa kiểm tra |

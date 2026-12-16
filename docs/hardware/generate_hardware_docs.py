@@ -28,7 +28,7 @@ FIRMWARE_SENSOR = Path(os.environ.get(
     "DURIAN_SENSOR_SKETCH", Path.home() / "OneDrive/Documents/Arduino/sketch_jul25a/sketch_jul25a.ino"))
 FIRMWARE_CAMERA_PINS = Path(os.environ.get(
     "DURIAN_CAMERA_PINS", Path.home() / "OneDrive/Documents/Arduino/CameraWebServer/camera_pins.h"))
-REVISION = "Rev B · 29/10/2026"
+REVISION = "Rev C · 16/12/2026"
 PAGE_W, PAGE_H = 297.0, 210.0  # A4 landscape, mm
 FONT = "DejaVu Sans"
 
@@ -52,17 +52,15 @@ CONNECTIONS = [
     dict(id="W2", dev="sensor", a=("J1", "chung"), b=("S1", "VCC (+)"), net="+3V3", kind="Nguồn 3,3 V",
          status="REQUIRED", note="DHT22 chạy 3,3–5,5 V; cấp 3V3 để DATA ở mức 3,3 V. Đang cấp 3V3 hay 5V: CẦN XÁC NHẬN"),
     dict(id="W3", dev="sensor", a=("J1", "chung"), b=("S2", "VCC"), net="+3V3", kind="Nguồn 3,3 V",
-         status="REQUIRED", note="BẮT BUỘC 3V3: cấp 5V thì AO có thể > 3,3 V, hỏng GPIO34. Đang cấp gì: CẦN XÁC NHẬN"),
+         status="REQUIRED", note="Cấp 3V3 để AOUT không vượt 3,3 V của GPIO34. Đang cấp gì: CẦN XÁC NHẬN"),
     dict(id="W4", dev="sensor", a=("U1", "GND (phải)"), b=("S1", "GND (−)"), net="GND", kind="Mass",
          status="REQUIRED", note="Dùng chân GND cạnh 3V3"),
     dict(id="W5", dev="sensor", a=("U1", "GND (trái)"), b=("S2", "GND"), net="GND", kind="Mass",
          status="REQUIRED", note="Dùng chân GND cạnh VIN"),
     dict(id="W6", dev="sensor", a=("U1", "D18 / GPIO18"), b=("S1", "DATA (OUT)"), net="DHT_DATA", kind="Tín hiệu số 1-wire",
          status="VERIFIED_FW", note="#define DHTPIN 18; có dữ liệu thật 22/10/2026"),
-    dict(id="W7", dev="sensor", a=("U1", "D34 / GPIO34"), b=("S2", "AO"), net="SOIL_AO", kind="Tín hiệu analog",
-         status="VERIFIED_FW", note="#define SOIL_PIN 34 (ADC1_CH6, chỉ vào). Giá trị đọc ≈ 0 → kiểm tra dây"),
-    dict(id="W8", dev="sensor", a=("S2", "Đầu dò +/−"), b=("P1", "2 cực"), net="PROBE", kind="Cáp đầu dò (2 sợi)",
-         status="UNVERIFIED", note="Cáp đi kèm module; không phân cực. Loại đầu dò (YL-69?) CẦN XÁC NHẬN"),
+    dict(id="W7", dev="sensor", a=("U1", "D34 / GPIO34"), b=("S2", "AOUT"), net="SOIL_AO", kind="Tín hiệu analog",
+         status="VERIFIED_FW", note="#define SOIL_PIN 34 (ADC1_CH6, chỉ vào). Nối thẳng, không qua LM393. Giá trị đọc ≈ 0 → kiểm tra dây"),
     dict(id="W9", dev="sensor", a=("PS1", "USB 5 V"), b=("U1", "micro-USB"), net="+5V_USB", kind="Cáp USB",
          status="UNVERIFIED", note="Nguồn sạc/PC cụ thể CẦN XÁC NHẬN"),
     # Camera – flashing with a USB-TTL adapter (option B)
@@ -406,39 +404,27 @@ def dht22_module(cv: Canvas, x, pins_y, faded=False):
 
 
 def soil_module(cv: Canvas, x_right, pins_y, faded=False):
-    """LM393 comparator board, 4-pin header on its right edge (top→bottom: AO, DO, GND, VCC)."""
+    """Capacitive Soil Moisture Sensor v1.2: one board, 3-pin connector (top→bottom: AOUT, GND, VCC)."""
     a = 0.35 if faded else 1.0
-    top, bottom = pins_y[0] - 8, pins_y[-1] + 8
+    top, bottom, tip = pins_y[0] - 8, pins_y[-1] + 5, 157
     x0 = x_right - 34
-    cv.rect(x0, top, 34, bottom - top, fc=C["pcb_sensor"], ec="#0D47A1", lw=0.7, r=1.0, alpha=a)
-    cv.rect(x0 + 9, top + 5, 9, 9, fc="#263238", ec="#000", lw=0.4, alpha=a)  # LM393
-    cv.text(x0 + 13.5, top + 16.5, "LM393", size=6, ha="center", color="white", alpha=a)
-    cv.circle(x0 + 13.5, bottom - 9, 3.2, fc="#1E88E5", ec="#0D47A1", alpha=a)  # trimmer
-    cv.text(x0 + 13.5, bottom - 3.5, "biến trở\n(chỉ cho DO)", size=5.5, ha="center", color="white", alpha=a, va="center")
+    cv.rect(50, 144, 48, 17, fc="#D7CCC8", ec="#8D6E63", lw=0.6, r=1.5)  # soil
+    for i in range(6):
+        cv.line([(53 + i * 7, 159), (57 + i * 7, 147)], color="#A1887F", lw=0.5)
+    cv.poly([(x0 + 6, bottom - 1), (x_right - 6, bottom - 1), (x_right - 6, tip - 6), (x0 + 17, tip), (x0 + 6, tip - 6)],
+            fc="#37474F", ec="#000", alpha=a)  # blade
+    cv.rect(x0, top, 34, bottom - top, fc="#37474F", ec="#000", lw=0.7, r=1.0, alpha=a)
+    cv.rect(x0 + 4, top + 6, 8, 6, fc="#111", ec="#000", lw=0.4, alpha=a)  # 555 timer
+    cv.text(x0 + 8, top + 15, "555", size=5.5, ha="center", color="white", alpha=a)
     pts = {}
-    for name, y in zip(["AO", "DO", "GND", "VCC"], pins_y):
-        pin_pad(cv, x_right - 2.5, y, used=name != "DO", faded=faded)
+    for name, y in zip(["AOUT", "GND", "VCC"], pins_y):
+        pin_pad(cv, x_right - 2.5, y, faded=faded)
         cv.text(x_right - 5, y, name, size=7, ha="right", color="white", alpha=a)
         pts[name] = (x_right - 1, y)
-    probe_pins = {"P+": (x0 + 2.5, pins_y[0] + 3), "P−": (x0 + 2.5, pins_y[0] + 3 + PITCH)}
-    for name, (px, py) in probe_pins.items():
-        pin_pad(cv, px, py, faded=faded)
-    cv.text(x0, top - 7, "S2 · Module ẩm đất\n(so sánh LM393)", size=8.5, weight="bold", alpha=a)
-    cv.text(x0 + 17, bottom + 3.5, "DO: không nối", size=6.8, ha="center", color=C["muted"], alpha=a)
-    return pts, probe_pins
-
-
-def probe(cv: Canvas, x, y, faded=False):
-    a = 0.35 if faded else 1.0
-    cv.rect(x, y, 22, 9, fc=C["pcb_sensor"], ec="#0D47A1", lw=0.6, alpha=a)
-    for dx in (3, 14):
-        cv.rect(x + dx, y + 9, 5, 34, fc="#C0C0C0", ec="#757575", lw=0.5, alpha=a)
-        cv.poly([(x + dx, y + 43), (x + dx + 5, y + 43), (x + dx + 2.5, y + 47)], fc="#C0C0C0", ec="#757575", alpha=a)
-    pins = {"+": (x + 6, y + 3.5), "−": (x + 16, y + 3.5)}
-    for (px, py) in pins.values():
-        pin_pad(cv, px, py, faded=faded)
-    cv.text(x - 6, y - 20, "P1 · Đầu dò đất\n(2 cực, không phân cực)", size=8, weight="bold", alpha=a)
-    return pins
+    cv.text(x0 - 22, top - 7, "S2 · Capacitive Soil Moisture\nSensor v1.2 (điện dung)", size=8.5, weight="bold", alpha=a)
+    cv.text(46, 151, "cắm phần lá vào đất,\nchừa đầu nối và linh kiện\ntrên mặt đất", size=7, ha="right",
+            va="center", color=C["muted"])
+    return pts
 
 
 def page_wiring_sensor(highlight: set[str] | None = None, title_suffix="", step_note=None) -> Canvas:
@@ -455,14 +441,8 @@ def page_wiring_sensor(highlight: set[str] | None = None, title_suffix="", step_
     dht_pins = dht22_module(cv, 213, [yg - PITCH, yg, y3])
     # Soil module on the left, half a pitch below the board's GND row.
     ygl = pins["GNDL"][1]
-    soil_y = [ygl - 1.5 * PITCH, ygl - 0.5 * PITCH, ygl + 0.5 * PITCH, ygl + 1.5 * PITCH]
-    soil_pins, probe_pins = soil_module(cv, 93, soil_y)
-    pr = probe(cv, 18, 92)
-    # soil illustration
-    cv.rect(10, 128, 46, 22, fc="#D7CCC8", ec="#8D6E63", lw=0.6, r=1.5)
-    for i in range(6):
-        cv.line([(13 + i * 7, 147), (17 + i * 7, 131)], color="#A1887F", lw=0.5)
-    cv.text(33, 153.5, "cắm vào đất ở vùng rễ", size=7, ha="center", color=C["muted"])
+    soil_y = [ygl - 1.5 * PITCH, ygl + 0.5 * PITCH, ygl + 1.5 * PITCH]
+    soil_pins = soil_module(cv, 93, soil_y)
 
     # USB supply under the board
     ux = bx + bw / 2
@@ -482,35 +462,31 @@ def page_wiring_sensor(highlight: set[str] | None = None, title_suffix="", step_
             faded=fade("W3"), label_at=(150, low))
     cv.wire("W5", [pins["GNDL"], (106, ygl), (106, soil_pins["GND"][1]), soil_pins["GND"]],
             faded=fade("W5"), label_at=(113, ygl - 3.2))
-    cv.wire("W7", [pins["D34"], (110, pins["D34"][1]), (110, soil_pins["AO"][1]), soil_pins["AO"]],
-            faded=fade("W7"), label_at=(110, (pins["D34"][1] + soil_pins["AO"][1]) / 2))
-    cv.wire("W8", [probe_pins["P+"], (54, probe_pins["P+"][1]), (54, 80), (pr["+"][0], 80), pr["+"]],
-            faded=fade("W8"), label_at=(54, 94))
-    cv.line([probe_pins["P−"], (47, probe_pins["P−"][1]), (47, 87), (pr["−"][0], 87), pr["−"]],
-            color=C["PROBE"], lw=2.6, dash=True, alpha=0.18 if fade("W8") else 1.0, outline=True, tag="W8")
+    cv.wire("W7", [pins["D34"], (110, pins["D34"][1]), (110, soil_pins["AOUT"][1]), soil_pins["AOUT"]],
+            faded=fade("W7"), label_at=(110, (pins["D34"][1] + soil_pins["AOUT"][1]) / 2))
     cv.circle(J[0], J[1], 1.6, fc=C["3V3"], ec="#000")
     cv.circle(J[0], J[1], 3.2, fc="none", ec=C["verify"], lw=1.0)
     cv.text(J[0] - 3, 162.5, "J1 · điểm chia 3V3 cho S1 và S2 (breadboard / dây chữ Y / mối hàn?)", size=6.6,
             ha="right", color=C["verify"], weight="bold")
 
     # Notes and warnings
-    cv.text(10, 30, "⚠ Cảm biến đất phải cấp 3V3, KHÔNG cấp 5V:\n   AO có thể vượt 3,3 V và làm hỏng GPIO34.",
+    cv.text(10, 30, "⚠ Cảm biến đất điện dung v1.2 chỉ có 3 dây:\n   VCC → 3V3, GND → GND, AOUT → D34.\n   Không dùng mô-đun LM393 của bản YL-69 cũ.",
             size=7.5, color=C["warn"], weight="bold", va="top")
-    cv.text(10, 41, "GPIO34 chỉ là ngõ vào analog (ADC1_CH6),\ndùng được khi Wi-Fi đang bật.", size=7.5, va="top")
-    cv.text(10, 160, "Giá trị đọc hiện ≈ 0 gần như mọi lần → đo AO\nbằng đồng hồ trước khi tin số liệu (mục 5 hướng dẫn).",
+    cv.text(10, 45, "GPIO34 chỉ là ngõ vào analog (ADC1_CH6),\ndùng được khi Wi-Fi đang bật.", size=7.5, va="top")
+    cv.text(10, 56, "Khô → raw lớn, ướt → raw nhỏ. Chưa hiệu chuẩn:\nđo raw đất khô và đất ướt trước khi dùng phần trăm.",
             size=7, va="top", color=C["warn"])
     cv.text(238, 30, "R1 10 kΩ (DATA → VCC): chỉ cần khi\ndùng cảm biến 4 chân trần. Module\n3 chân thường đã có sẵn.",
             size=7.2, va="top")
     verify_tag(cv, 238, 47, "Module 3 chân hay 4 chân?")
     cloud(cv, 226, 53, 64, 26, "Mạng (không phải dây điện)",
-          ["Wi-Fi 2,4 GHz → router →", "Backend DurianCare: HTTP POST", "/api/v1/sensors/data, UDP 4210"])
+          ["Wi-Fi 2,4 GHz → router →", "Backend: MQTT (EMQX), dự phòng", "HTTP POST /api/v1/sensors/data"])
     wifi_link(cv, 200, 50, "", 226, 62)
 
     legend(cv, 10, 176, [("3V3", "3V3 — nguồn 3,3 V", False), ("GND", "GND — mass", False),
-                         ("DATA", "DATA DHT22 (GPIO18)", False), ("AO", "AO ẩm đất (GPIO34)", False),
-                         ("PROBE", "Cáp đầu dò / chưa xác nhận (nét đứt)", True), ("USB", "Cáp USB 5 V", True),
+                         ("DATA", "DATA DHT22 (GPIO18)", False), ("AO", "AOUT ẩm đất (GPIO34)", False),
+                         ("USB", "Cáp USB 5 V", True),
                          ("WIFI", "Kết nối Wi-Fi (không có dây)", False)])
-    wire_table(cv, 150, 176, ["W1", "W2", "W3", "W4", "W5", "W6", "W7", "W8"])
+    wire_table(cv, 150, 176, ["W1", "W2", "W3", "W4", "W5", "W6", "W7"])
     if step_note:
         cv.text(PAGE_W / 2, 21.5, step_note, size=9, ha="center", weight="bold",
                 box=dict(fc="#FFF8E1", ec=C["warn"], pad=0.5))
@@ -747,35 +723,27 @@ def page_schematic_sensor() -> Canvas:
     cv.line([s1["GND"], (s1["GND"][0] - 3, s1["GND"][1]), (s1["GND"][0] - 3, s1["GND"][1] + 3)], lw=0.9)
 
     # Soil S2
-    s2 = ic_box(cv, 225, 128, 36, 38, "S2", "Module ẩm đất LM393 + đầu dò P1 (YL-69?)",
-                pins_left=[("1", "VCC"), ("2", "GND"), ("3", "DO"), ("4", "AO")], pitch=8, top=7)
+    s2 = ic_box(cv, 225, 128, 36, 38, "S2", "Capacitive Soil Moisture Sensor v1.2",
+                pins_left=[("1", "VCC"), ("2", "GND"), ("3", "AOUT")], pitch=8, top=7)
     cv.line([s2["VCC"], (s2["VCC"][0] - 8, s2["VCC"][1])], lw=1.1, color=C["3V3"])
     sym_power(cv, s2["VCC"][0] - 8, s2["VCC"][1], "+3V3")
     gx = s2["GND"][0] - 6
     cv.line([s2["GND"], (gx, s2["GND"][1])], lw=0.9)
     sym_gnd(cv, gx, s2["GND"][1])
-    sym_nc(cv, *s2["DO"])
-    cv.line([u1["GPIO34/ADC1_6"], (150, u1["GPIO34/ADC1_6"][1]), (150, s2["AO"][1]), s2["AO"]], lw=1.1)
-    net_label(cv, 155, s2["AO"][1], "SOIL_AO (0–3,3 V)")
+    cv.line([u1["GPIO34/ADC1_6"], (150, u1["GPIO34/ADC1_6"][1]), (150, s2["AOUT"][1]), s2["AOUT"]], lw=1.1)
+    net_label(cv, 155, s2["AOUT"][1], "SOIL_AO (0–3,3 V)")
     sym_gnd(cv, u1["GND "][0] + 4, u1["GND "][1])
     cv.line([u1["GND "], (u1["GND "][0] + 4, u1["GND "][1])], lw=0.9)
-    # probe
-    cv.rect(270, 140, 18, 18, fc="white", ec=C["ink"], lw=0.9, dash=True)
-    cv.text(279, 145, "P1", size=7.5, weight="bold", ha="center")
-    cv.text(279, 150, "đầu dò\n2 cực", size=6, ha="center", va="top")
-    cv.line([(261, 146), (270, 146)], lw=0.9, dash=True)
-    cv.line([(261, 152), (270, 152)], lw=0.9, dash=True)
-
     # Notes
     notes = [
         "Ghi chú kỹ thuật",
         "1. Mức logic ESP32 = 3,3 V; các chân GPIO không chịu 5 V.",
         "2. GPIO34: ngõ vào, không có điện trở kéo nội; ADC1 dùng được khi Wi-Fi bật.",
         "   Arduino-ESP32 mặc định suy hao 11 dB: đọc tới ~3,1 V; tuyến tính tốt ~0,15–2,45 V.",
-        "3. AO tỉ lệ với VCC của S2 → S2 phải cấp 3V3 để AO ≤ 3,3 V.",
-        "4. Firmware: map(raw, 3200 → 0 %, 1200 → 100 %), hiệu chuẩn thực nghiệm.",
+        "3. S2 nối thẳng AOUT → GPIO34 (không qua LM393); cấp 3V3 để AOUT ≤ 3,3 V.",
+        "4. Firmware gửi soil_raw; chỉ đổi ra % sau khi hiệu chuẩn trên đầu dò này.",
         "5. DHT22: 3,3–5,5 V, chu kỳ đọc ≥ 2 s; datasheet khuyên kéo lên 5,1 kΩ (thường dùng 10 kΩ).",
-        "6. Chưa xác minh: loại DevKit, cách chia 3V3 (J1 trên wiring), S1 3 hay 4 chân, nguồn S1/S2, loại P1.",
+        "6. Chưa xác minh: loại DevKit, cách chia 3V3 (J1 trên wiring), S1 3 hay 4 chân, nguồn S1/S2.",
     ]
     for i, n in enumerate(notes):
         cv.text(12, 128 + i * 5.2, n, size=7 if i else 8, weight="bold" if i == 0 else "normal")
@@ -894,8 +862,7 @@ def write_tables():
         ("U1", "Board phát triển ESP32 (chip ESP32-D0WD-V3), dự kiến DevKit V1 30 chân", 1, "Chip đã xác minh (esptool); loại board CẦN XÁC NHẬN"),
         ("S1", "Cảm biến nhiệt độ/độ ẩm DHT22 / AM2302", 1, "Đã xác minh (firmware + dữ liệu thật); dạng module CẦN XÁC NHẬN"),
         ("R1", "Điện trở 10 kΩ 1/4 W (kéo lên DATA)", "0–1", "Chỉ khi S1 là cảm biến 4 chân trần"),
-        ("S2", "Module so sánh LM393 cho cảm biến ẩm đất (AO/DO)", 1, "Chân AO đã khai báo trong firmware; dây CẦN XÁC NHẬN"),
-        ("P1", "Đầu dò ẩm đất 2 cực (YL-69 theo báo cáo B)", 1, "CẦN XÁC NHẬN"),
+        ("S2", "Capacitive Soil Moisture Sensor v1.2 (VCC, GND, AOUT)", 1, "Loại đầu dò do chủ thiết bị xác nhận 16/12/2026; GPIO34 khai báo trong firmware; dây CẦN XÁC NHẬN"),
         ("J1", "Cách chia 3V3 cho S1 và S2 (breadboard / dây chữ Y / mối hàn)", 1, "CẦN XÁC NHẬN — không thêm vào BOM khi chưa rõ"),
         ("PS1", "Nguồn USB 5 V + cáp micro-USB cho U1", 1, "CẦN XÁC NHẬN"),
         ("W1–W7", "Dây jumper (cái–cái nếu cắm thẳng header)", 7, "Loại đầu cắm CẦN XÁC NHẬN"),
@@ -916,7 +883,7 @@ def write_tables():
 SCHEMATIC_EXPECT = {
     "W1": (0, ["U1", "3V3", "+3V3"]), "W2": (0, ["S1", "VCC", "+3V3"]), "W3": (0, ["S2", "VCC", "+3V3"]),
     "W4": (0, ["S1", "GND"]), "W5": (0, ["S2", "GND"]), "W6": (0, ["GPIO18", "DATA", "DHT_DATA"]),
-    "W7": (0, ["GPIO34/ADC1_6", "AO", "SOIL_AO (0–3,3 V)"]), "W8": (0, ["P1"]), "W9": (0, ["PS1", "+5V_USB"]),
+    "W7": (0, ["GPIO34/ADC1_6", "AOUT", "SOIL_AO (0–3,3 V)"]), "W9": (0, ["PS1", "+5V_USB"]),
     "C1": (1, ["5V", "+5V"]), "C2": (1, ["GND"]), "C3": (1, ["TXD", "U0R / GPIO3", "UART_RX ← TXD"]),
     "C4": (1, ["RXD", "U0T / GPIO1", "UART_TX → RXD"]), "C5": (1, ["JP1 · IO0–GND", "IO0 / GPIO0"]),
     "C6": (1, ["PS2 (chạy)", "+5V"]), "C7": (1, ["GND"]),
@@ -984,8 +951,8 @@ def build():
                                          "BƯỚC 3a · Nối GND trước: W4 (GND phải → S1 −), W5 (GND trái → S2 GND)")),
         ("step2_3v3", page_wiring_sensor({"W1", "W2", "W3"}, " — Bước 3b",
                                          "BƯỚC 3b · Nối 3V3: W1 → điểm chia J1 → W2 (S1 +), W3 (S2 VCC). KHÔNG dùng VIN/5V")),
-        ("step3_signals", page_wiring_sensor({"W6", "W7", "W8"}, " — Bước 4",
-                                             "BƯỚC 4 · Tín hiệu: W6 D18 → DATA, W7 D34 → AO, W8 cáp đầu dò")),
+        ("step3_signals", page_wiring_sensor({"W6", "W7"}, " — Bước 4",
+                                             "BƯỚC 4 · Tín hiệu: W6 D18 → DATA, W7 D34 → AOUT")),
         ("step4_cam_flash", page_wiring_camera({"C1", "C2", "C3", "C4", "C5"}, " — Bước 6",
                                                "BƯỚC 6 · Chế độ NẠP: C1–C4 tới adapter, C5 nối IO0–GND", panels=("A", "B"))),
         ("step5_cam_run", page_wiring_camera({"C6", "C7"}, " — Bước 7",

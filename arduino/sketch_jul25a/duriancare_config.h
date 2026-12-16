@@ -35,9 +35,14 @@
 #define DC_HEADER_CAMERA_KEY     "X-Camera-Key"
 
 // ===== MQTT (trạm cảm biến; camera vẫn dùng HTTP cho ảnh) =====
-// Broker cùng host với Backend http:// đã tìm được. Backend https:// (cloud) -> giữ HTTP.
+// Broker cùng host với Backend đã tìm được:
+//   http://  (LAN)   -> cổng 1883, không mã hóa
+//   https:// (cloud) -> cổng 8883, TLS, kiểm tra chứng chỉ bằng bundle CA của core (không setInsecure)
 #define DC_MQTT_ENABLED              1
 #define DC_MQTT_PORT                 1883
+#define DC_MQTT_TLS_PORT             8883
+#define DC_MQTT_TLS_CONNECT_MS       5000     // mở kết nối TCP
+#define DC_MQTT_TLS_HANDSHAKE_S      8        // bắt tay TLS (dưới watchdog 30 s)
 #define DC_MQTT_BUFFER_BYTES         512
 #define DC_MQTT_KEEPALIVE_S          30
 #define DC_MQTT_SOCKET_TIMEOUT_S     4

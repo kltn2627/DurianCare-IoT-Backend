@@ -12,10 +12,12 @@ fail() { echo "✖ $*" >&2; exit 1; }
 
 echo "== Checks"
 [ -f .env ] || fail ".env missing: cp deploy/env.production.example .env && ./deploy/generate-secrets.sh"
-grep -q 'CHANGE_ME_' .env && fail ".env still has CHANGE_ME_ values: run ./deploy/generate-secrets.sh"
+# Assignments only: the template's comments mention CHANGE_ME_ too.
+grep -qE '^[A-Z0-9_]+=CHANGE_ME_' .env && fail ".env still has CHANGE_ME_ values: run ./deploy/generate-secrets.sh"
 for key in API_DOMAIN WEB_DOMAIN ACME_EMAIL POSTGRES_PASSWORD MONGO_INITDB_ROOT_PASSWORD REDIS_PASSWORD JWT_SECRET INTERNAL_SERVICE_TOKEN; do
   grep -qE "^${key}=.+" .env || fail "$key is empty in .env"
 done
+[ "$(grep -E '^JWT_SECRET=' .env | cut -d= -f2- | tr -d '\r\n' | wc -c)" -ge 64 ] || fail "JWT_SECRET must have at least 64 characters"
 for model in leaf_detector_best.pt mobilenetv2_classifier_high_acc.pth; do
   [ -s "$REPO_ROOT/duriancare-ai-service/models/$model" ] || fail "AI model missing: duriancare-ai-service/models/$model (copy it with scp, see docs/DEPLOY_VPS.md)"
 done
@@ -28,7 +30,11 @@ if [ "${1:-}" != "--no-pull" ] && git -C "$REPO_ROOT" rev-parse --git-dir >/dev/
 fi
 
 echo "== Build images (first run takes 15–30 minutes)"
-"${COMPOSE[@]}" build
+# One image at a time: nine parallel Maven builds exhaust the RAM of an 8–12 GB server.
+for service in $("${COMPOSE[@]}" config --format json | python3 -c 'import json,sys; print(*[n for n,s in json.load(sys.stdin)["services"].items() if s.get("build")])'); do
+  echo "-- $service"
+  "${COMPOSE[@]}" build --quiet "$service"
+done
 
 echo "== Start"
 "${COMPOSE[@]}" up -d --remove-orphans
@@ -48,4 +54,5 @@ echo
 echo "Public checks (DNS must already point here; the first HTTPS certificate takes ~1 minute):"
 echo "  curl -fsS https://${API_DOMAIN}/actuator/health"
 echo "  curl -fsS https://${API_DOMAIN}/iot/actuator/health"
+echo "  openssl s_client -connect ${API_DOMAIN}:8883 -servername ${API_DOMAIN} -brief </dev/null   # MQTT over TLS"
 docker image prune -f >/dev/null
