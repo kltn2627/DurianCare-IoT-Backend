@@ -8,8 +8,8 @@
 | `[wifi] Lượt kết nối hết hạn (status 1)` | Không thấy SSID (sai tên, 5 GHz, quá xa, nhiễu) | Đưa AP lại gần; kiểm tra `*_secrets.h` |
 | `status 6`/`status 4` lặp | Sai mật khẩu hoặc sóng yếu | Kiểm tra mật khẩu; RSSI trong log `[wifi] OK … RSSI` nên ≥ −75 dBm |
 | `IoT Push … HTTP_STATUS 404 DEVICE_NOT_REGISTERED` / `409 DEVICE_NOT_CLAIMED` | Thiết bị chưa provision/claim | Admin provision, nông dân claim trên Web |
-| Đất `NO_SIGNAL` (raw ≈ 0) | AO/VCC chưa nối, chập | Kiểm tra dây GPIO34, cấp 3V3 |
-| Đất `SATURATED` (raw ≈ 4095) | Đầu dò hở / chưa cắm đất | Cắm đầu dò vào đất, kiểm tra cáp 2 sợi |
+| Đất `NO_SIGNAL` (raw ≈ 0) | AOUT/VCC chưa nối, chập | Kiểm tra dây GPIO34, cấp 3V3 |
+| Đất `SATURATED` (raw ≈ 4095) | AOUT chập lên 3V3 (cảm biến v1.2 không lên tới mức này) | Kiểm tra dây AOUT, GND |
 | Đất `UNSTABLE` | ADC thả nổi (dây lỏng) | Siết dây, nối GND chung |
 | Đất `UNCALIBRATED` | Chưa hiệu chuẩn | Xem `IOT_HARDWARE_STARTUP_GUIDE.md` §6 |
 | Camera `CAMERA_INIT_FAILED`, `[diag] SCCB ACK at: none` | Cảm biến camera không phản hồi: cáp FPC lỏng; hoặc khởi tạo lại lúc đang chạy (board này chỉ init chắc chắn lúc boot) | Firmware 2.2.2+ tự khởi động lại sau 2 lần lỗi; nếu vẫn lỗi lúc boot, cắm lại cáp camera. Xem dòng `[power]` để loại trừ sụt nguồn (vdd33 ổn định, không `BROWNOUT`) |

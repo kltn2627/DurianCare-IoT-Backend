@@ -1,7 +1,12 @@
 // ======================================================================================================
-// DurianCare — trạm cảm biến ESP32 DevKit (DHT22 GPIO18 + YL-69/LM393 AO GPIO34)
+// DurianCare — trạm cảm biến ESP32 DevKit (DHT22 GPIO18 + Capacitive Soil Moisture Sensor v1.2 AOUT GPIO34)
 // ======================================================================================================
 // CHANGELOG
+// 2.2.0 (2026-12-16) — MQTT qua TLS cho cloud + cảm biến đất điện dung v1.2.
+//   + Backend https:// -> MQTT TLS cổng 8883 cùng host, kiểm tra chứng chỉ bằng bundle CA; LAN http:// giữ 1883.
+//   + Nhận token mới sau khi kích hoạt thì kết nối broker ngay, không chờ hết backoff sai token.
+//   = Cảm biến đất là Capacitive Soil Moisture Sensor v1.2 (GND, VCC, AOUT; không có mô-đun LM393, không có DO).
+//     Cách đọc không đổi: AOUT -> GPIO34, khô -> raw lớn, ướt -> raw nhỏ. Cần hiệu chuẩn lại trên đầu dò này.
 // 2.1.0 (2026-12-05) — MQTT. CHƯA KIỂM THỬ TRÊN PHẦN CỨNG (chỉ viết mã).
 //   + Gửi số đo qua MQTT (EMQX) tới duriancare/devices/<id>/telemetry, cùng payload với HTTP. Broker = host của
 //     Backend http:// đã tìm được, cổng 1883; username = device_id, password = token thiết bị (dc_mqtt.*).
@@ -54,7 +59,7 @@ extern "C" int rom_phy_get_vdd33();
 // 1. THIẾT BỊ
 // ======================================================
 const char *deviceId = "esp32-01";
-const char *FIRMWARE_VERSION = "2.1.0";
+const char *FIRMWARE_VERSION = "2.2.0";
 
 const unsigned long DEFAULT_SEND_INTERVAL_MS = 10000;  // 10 giây (mặc định khi chưa có cấu hình từ xa)
 const unsigned long BACKOFF_MAX_MS           = 60000;
@@ -74,12 +79,13 @@ const uint32_t      WATCHDOG_TIMEOUT_MS      = 30000;
 
 DHT dht(DHTPIN, DHTTYPE);
 
-// Đầu dò điện trở + LM393 (AO): khô -> raw lớn, ướt -> raw nhỏ.
-const int SOIL_RAW_MIN_VALID = 50;     // raw <= 50   : NO_SIGNAL (AO/VCC chưa nối, chập)
-const int SOIL_RAW_MAX_VALID = 4040;   // raw >= 4040 : SATURATED (đầu dò hở / chưa cắm đất)
+// Capacitive Soil Moisture Sensor v1.2, nối thẳng AOUT -> GPIO34 (không qua LM393): khô -> raw lớn, ướt -> raw nhỏ.
+const int SOIL_RAW_MIN_VALID = 50;     // raw <= 50   : NO_SIGNAL (AOUT/VCC chưa nối, chập GND)
+const int SOIL_RAW_MAX_VALID = 4040;   // raw >= 4040 : SATURATED (AOUT chập lên 3V3; v1.2 bình thường không lên tới mức này)
 const uint8_t SOIL_SAMPLES = 8;
-const int SOIL_MAX_SPREAD = 400;       // dao động > 400 trong 8 mẫu: UNSTABLE (ADC thả nổi)
-// HIỆU CHUẨN: chỉ đặt true sau khi đo thật raw đất khô (SOIL_DRY_RAW) và đất bão hòa (SOIL_WET_RAW).
+const int SOIL_MAX_SPREAD = 400;       // dao động > 400 trong 8 mẫu: UNSTABLE (ADC thả nổi: AOUT hoặc GND chưa nối)
+// HIỆU CHUẨN: chỉ đặt true sau khi đo thật raw đất khô (SOIL_DRY_RAW) và đất bão hòa (SOIL_WET_RAW) trên chính
+// đầu dò v1.2 này. 3200/1200 là giá trị giữ chỗ từ thiết kế YL-69 cũ, KHÔNG dùng để tính phần trăm.
 // s = clamp((r_dry - raw) / (r_dry - r_wet) * 100, 0, 100). Chưa hiệu chuẩn: chỉ gửi raw.
 const bool SOIL_CALIBRATED = false;
 const int  SOIL_DRY_RAW = 3200;
@@ -197,6 +203,8 @@ void activateIfNeeded() {
 void sendSensorData(bool online) {
   unsigned long now = millis();
   nextSendMs = now + sendIntervalMs;
+
+  esp_task_wdt_reset();  // vòng này có thể vừa chờ kết nối MQTT TLS
 
   float h = dht.readHumidity();
   float t = dht.readTemperature();

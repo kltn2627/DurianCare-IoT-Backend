@@ -17,6 +17,15 @@ services:
       - ../duriancare-iot-service/db/migration/V1__init_iot_schema.sql:/docker-entrypoint-initdb.d/010-iot.sql:ro
       - ../duriancare-iot-service/db/migration/V2__add_iot_device_registry.sql:/docker-entrypoint-initdb.d/011-iot-devices.sql:ro
       - ../duriancare-iot-service/db/migration/V3__add_iot_alerts.sql:/docker-entrypoint-initdb.d/012-iot-alerts.sql:ro
+      - ../duriancare-iot-service/db/migration/V2__add_soil_moisture.sql:/docker-entrypoint-initdb.d/013-iot-add-soil-moisture.sql:ro
+      - ../duriancare-iot-service/db/migration/V3__add_camera_tables.sql:/docker-entrypoint-initdb.d/014-iot-add-camera-tables.sql:ro
+      - ../duriancare-iot-service/db/migration/V4__add_ai_diagnosis_columns.sql:/docker-entrypoint-initdb.d/015-iot-add-ai-diagnosis-columns.sql:ro
+      - ../duriancare-iot-service/db/migration/V5__export_assessment_knowledge_base.sql:/docker-entrypoint-initdb.d/016-iot-export-assessment-knowledge-base.sql:ro
+      - ../duriancare-iot-service/db/migration/V6__demo_farming_batches.sql:/docker-entrypoint-initdb.d/017-iot-demo-farming-batches.sql:ro
+      - ../duriancare-iot-service/db/migration/V7__add_severity_and_ensure_ai_columns.sql:/docker-entrypoint-initdb.d/018-iot-add-severity-and-ensure-ai-columns.sql:ro
+      - ../duriancare-iot-service/db/migration/V8__add_batch_lifecycle_and_traceability.sql:/docker-entrypoint-initdb.d/019-iot-add-batch-lifecycle-and-traceability.sql:ro
+      - ../duriancare-iot-service/db/migration/V9__add_camera_devices.sql:/docker-entrypoint-initdb.d/020-iot-add-camera-devices.sql:ro
+      - ../duriancare-iot-service/db/migration/V10__telemetry_provenance.sql:/docker-entrypoint-initdb.d/021-iot-telemetry-provenance.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s

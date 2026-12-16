@@ -1,13 +1,26 @@
 # Deploy Backend lên VPS
 
-Toàn bộ Backend chạy bằng Docker Compose trên một VPS Ubuntu. Caddy nhận HTTPS (chứng chỉ Let's Encrypt tự động) và là cổng duy nhất mở ra internet. Web vẫn ở Netlify.
+Toàn bộ Backend chạy bằng Docker Compose trên một VPS Ubuntu. Chỉ có Caddy (80/443, chứng chỉ Let's Encrypt tự động) và `mqtt-tls` (8883, MQTT qua TLS cho thiết bị) mở ra internet. Web vẫn ở Netlify.
 
 ```text
 Internet ──443──> Caddy ──> /iot/... (thiết bị) ──> iot-service
                         └─> mọi đường khác     ──> Gateway (JWT) ──> các service
+ESP32    ──8883─> mqtt-tls (TLS) ──> EMQX ──> iot-service
 ```
 
-Bộ file: `infrastructure/deploy/` (`docker-compose.prod.yml`, `Caddyfile`, `env.production.example`, `bootstrap-vps.sh`, `generate-secrets.sh`, `deploy.sh`, `backup.sh`).
+Bộ file: `infrastructure/deploy/` (`docker-compose.prod.yml`, `Caddyfile`, `env.production.example`, `bootstrap-vps.sh`, `generate-secrets.sh`, `deploy.sh`, `backup.sh`, `mqtt-tls/`, `deploy-from-laptop.sh`).
+
+## Cách nhanh: một lệnh từ laptop
+
+Sau khi có VPS (Ubuntu 24.04) và đã thêm bản ghi DNS `A api.duriancare.io.vn → IP VPS`, mở **Git Bash** trong thư mục repo Backend:
+
+```bash
+./infrastructure/deploy/deploy-from-laptop.sh <IP_VPS>
+```
+
+Script tự làm mục 1–4 và mục 6: tạo khóa SSH, clone `main`, cài Docker + tường lửa, chép model YOLO (kiểm tra SHA-256), sinh mật khẩu ngẫu nhiên trên VPS, chuyển khóa Gemini/SMTP từ `infrastructure/.env` của laptop (không in ra màn hình), build, kiểm tra HTTPS + MQTT TLS, đặt lịch sao lưu. Lần đầu script dừng lại và in một lệnh để bạn tự nhập mật khẩu VPS (gắn khóa SSH); chạy xong lệnh đó thì chạy lại script. Chạy lại bao nhiêu lần cũng được, hoặc chỉ chạy một bước: `deploy-from-laptop.sh <IP_VPS> verify`.
+
+Các mục dưới là cách làm bằng tay.
 
 ## 0. Cần chuẩn bị
 
@@ -15,8 +28,8 @@ Bộ file: `infrastructure/deploy/` (`docker-compose.prod.yml`, `Caddyfile`, `en
 |---|---|
 | VPS | Ubuntu 22.04/24.04, **tối thiểu 4 vCPU, 8 GB RAM, 80 GB SSD** (16 GB RAM thì chạy thoải mái hơn) |
 | Domain | Bản ghi `A api.duriancare.io.vn → IP VPS` (đổi tên miền thì sửa `API_DOMAIN`) |
-| Quyền GitHub | Clone được repo Backend (deploy key hoặc Personal Access Token chỉ đọc) |
-| File không có trong git | 2 model AI: `leaf_detector_best.pt`, `mobilenetv2_classifier_high_acc.pth` |
+| GitHub | Repo Backend đang công khai nên clone không cần token (nếu chuyển sang riêng tư: deploy key chỉ đọc) |
+| File không có trong git | Model YOLO `leaf_detector_best.pt` (109 MB); model phân loại đã có trong git |
 | Khóa ngoài | `GEMINI_API_KEY`; SMTP (Brevo) nếu gửi mail; Firebase nếu bật push |
 
 Hệ thống đang dùng khoảng 6,7 GB RAM khi chạy đủ 18 container; file override giới hạn heap Java ở 384 MB/service và `bootstrap-vps.sh` thêm 4 GB swap.
@@ -25,18 +38,18 @@ Hệ thống đang dùng khoảng 6,7 GB RAM khi chạy đủ 18 container; file
 
 ```bash
 ssh root@<IP_VPS>
-git clone -b duy/cleanup-fixes https://github.com/kltn2627/DurianCare-IoT-Backend.git /opt/duriancare
+git clone -b main https://github.com/kltn2627/DurianCare-IoT-Backend.git /opt/duriancare
 sudo bash /opt/duriancare/infrastructure/deploy/bootstrap-vps.sh
 ```
 
-Script cài Docker + Compose, bật tường lửa (chỉ mở 22, 80, 443), thêm swap, xoay vòng log container và đặt `vm.max_map_count` cho Elasticsearch.
+Script cài Docker + Compose, bật tường lửa (chỉ mở 22, 80, 443, 8883), thêm swap, xoay vòng log container và đặt `vm.max_map_count` cho Elasticsearch.
 
 ## 2. Chép model AI từ máy Windows lên VPS
 
 Chạy trên máy Windows (PowerShell), trong thư mục repo:
 
 ```powershell
-scp DurianCare-IoT-Backend\duriancare-ai-service\models\leaf_detector_best.pt DurianCare-IoT-Backend\duriancare-ai-service\models\mobilenetv2_classifier_high_acc.pth root@<IP_VPS>:/opt/duriancare/duriancare-ai-service/models/
+scp duriancare-ai-service\models\leaf_detector_best.pt root@<IP_VPS>:/opt/duriancare/duriancare-ai-service/models/
 ```
 
 ## 3. Tạo `.env` production
@@ -63,11 +76,12 @@ Dữ liệu cũ trên laptop không được chuyển lên VPS; VPS bắt đầu
 ./deploy/deploy.sh
 ```
 
-Script kiểm tra `.env`, model AI và cấu hình Compose trước, rồi build (lần đầu 15–30 phút), chạy toàn bộ và chờ Gateway healthy. Kiểm tra từ bất kỳ máy nào:
+Script kiểm tra `.env`, model AI và cấu hình Compose trước, rồi build lần lượt từng image (lần đầu 15–30 phút), chạy toàn bộ và chờ Gateway healthy. Kiểm tra từ bất kỳ máy nào:
 
 ```bash
 curl -fsS https://api.duriancare.io.vn/actuator/health
 curl -fsS https://api.duriancare.io.vn/iot/actuator/health
+openssl s_client -connect api.duriancare.io.vn:8883 -servername api.duriancare.io.vn -brief </dev/null
 ```
 
 ## 5. Trỏ Web, Mobile, thiết bị về VPS
@@ -86,7 +100,7 @@ curl -fsS https://api.duriancare.io.vn/iot/actuator/health
 **Thiết bị ESP32:** ở chế độ CLOUD mọi thiết bị phải được kích hoạt bằng mã nhận.
 1. Trên Web, mở thiết bị và tạo **mã nhận** mới.
 2. Trên thiết bị: giữ BOOT 5 giây lúc cấp nguồn để mở portal `DurianCare-Setup-…` (thao tác này xóa cấu hình cũ trên bo), vào `http://192.168.4.1`, nhập Wi-Fi (WPA2), **Server URL** `https://api.duriancare.io.vn/iot` và **mã nhận**.
-3. Thiết bị tự gọi `/activate`, lưu token và gửi số đo qua HTTPS. MQTT chỉ dùng trong LAN (broker không mở ra internet, xem `docs/IOT_MQTT.md`).
+3. Thiết bị tự gọi `/activate`, lưu token rồi gửi số đo qua **MQTT TLS cổng 8883** (firmware trạm cảm biến từ 2.2.0). Mất MQTT thì tự chuyển sang HTTPS. Xem `docs/IOT_MQTT.md`.
 
 ## 6. Sao lưu tự động
 
@@ -132,6 +146,7 @@ Trên laptop chạy `backup.sh` tương đương bằng tay (hoặc `docker exec
 | Caddy báo lỗi chứng chỉ | DNS chưa trỏ đúng IP hoặc cổng 80/443 bị chặn ở nhà cung cấp VPS |
 | Elasticsearch khởi động lại liên tục | Thiếu `vm.max_map_count` (chạy lại `bootstrap-vps.sh`) hoặc thiếu RAM |
 | Container bị kill (exit 137) | Hết RAM: kiểm tra `free -h`, nâng VPS hoặc giảm `-Xmx` trong `JAVA_TOOL_OPTIONS` |
+| MQTT TLS không kết nối được | `docker logs duriancare-mqtt-tls`: nếu đang chờ chứng chỉ thì Caddy chưa xin được (xem dòng đầu); kiểm tra cổng 8883 |
 | Thiết bị báo 401 | Chưa kích hoạt bằng mã nhận (chế độ `REQUIRED`) |
 | Web đăng nhập được nhưng không có dữ liệu | Netlify chưa đổi biến và deploy lại; hoặc `CORS_ALLOWED_ORIGINS` sai domain |
 
@@ -145,7 +160,7 @@ Trên laptop chạy `backup.sh` tương đương bằng tay (hoặc `docker exec
 | IoT service | `npm test` (có PostgreSQL tạm cho test fixture) |
 | Chat service | type check, test bảo mật |
 | AI service | unit test Python |
-| Validate Docker Compose | compose dev, compose production (chỉ Caddy được mở cổng public), Caddyfile, cú pháp script deploy |
+| Validate Docker Compose | compose dev, compose production (chỉ Caddy 80/443 và mqtt-tls 8883 được mở cổng public), Caddyfile, cú pháp script deploy |
 | Docker build | build image IoT và chat |
 
 **CD** (`.github/workflows/deploy.yml`) tự deploy khi CI xanh trên `main`, hoặc bấm tay (*Actions → Deploy to VPS → Run workflow*, có thể chọn branch/commit). Khi chưa bật thì job bị bỏ qua, không báo đỏ.

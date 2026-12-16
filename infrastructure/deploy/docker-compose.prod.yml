@@ -3,7 +3,8 @@
 # (deploy/deploy.sh runs exactly this.)
 #
 # What it changes:
-#   - Only Caddy (80/443) is reachable from the internet; every other host port is closed (!reset).
+#   - Only Caddy (80/443) and mqtt-tls (8883, MQTT over TLS for devices) are reachable from the internet;
+#     every other host port is closed (!reset).
 #   - Caddy terminates HTTPS (Let's Encrypt) for API_DOMAIN and routes devices / Web / Mobile (deploy/Caddyfile).
 #   - IoT service runs in CLOUD mode (device token required, public base URL).
 #   - AI service runs from its image (no source bind mount), debug off.
@@ -35,6 +36,26 @@ services:
     networks:
       - duriancare-network
 
+  # MQTT over TLS for internet devices: 8883 -> EMQX 1883 (private). Uses Caddy's certificate for API_DOMAIN.
+  mqtt-tls:
+    image: nginx:1.27-alpine
+    container_name: duriancare-mqtt-tls
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/start.sh"]
+    ports:
+      - "8883:8883"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN in .env}
+    volumes:
+      - ./deploy/mqtt-tls/start.sh:/start.sh:ro
+      - ./deploy/mqtt-tls/nginx.conf:/etc/nginx/nginx.conf:ro
+      - caddy_data:/caddy-data:ro
+    depends_on:
+      - caddy
+      - emqx
+    networks:
+      - duriancare-network
+
   postgres:
     ports: !reset []
   mongodb:
@@ -46,7 +67,7 @@ services:
   kafka:
     ports: !reset []
   emqx:
-    # MQTT stays on the private network; internet devices send over HTTPS (docs/IOT_MQTT.md, "Triển khai cloud").
+    # Plain MQTT (1883) stays on the private network; internet devices use mqtt-tls on 8883 (docs/IOT_MQTT.md).
     # Dashboard only on the VPS loopback: open it with  ssh -L 18083:127.0.0.1:18083 root@<VPS>
     ports: !override
       - "127.0.0.1:18083:18083"

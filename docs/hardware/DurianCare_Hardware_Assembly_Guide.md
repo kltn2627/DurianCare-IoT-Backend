@@ -29,7 +29,7 @@ lại, không sửa tay từng hình.
 |---|---|---|
 | Board | U1 ESP32 DevKit (chip ESP32-D0WD-V3, MAC đã đọc bằng esptool) | U2 AI-Thinker ESP32-CAM (OV2640, PSRAM) |
 | Firmware | `sketch_jul25a` 1.3.0 | `CameraWebServer` 2.1.0 |
-| Ngoại vi | S1 DHT22 (GPIO18), S2 + P1 đo ẩm đất (GPIO34) | Camera và LED flash có sẵn trên board |
+| Ngoại vi | S1 DHT22 (GPIO18), S2 đo ẩm đất (Capacitive v1.2) (GPIO34) | Camera và LED flash có sẵn trên board |
 | Liên lạc | Wi-Fi → HTTP `POST /api/v1/sensors/data`, tìm máy chủ qua UDP 4210 | Wi-Fi → đăng ký, heartbeat, backend lấy ảnh |
 
 Hai thiết bị **không có dây điện nào nối với nhau**. Trên hình, kết nối Wi-Fi được vẽ bằng ký hiệu riêng (nét chấm xanh
@@ -48,14 +48,12 @@ Thứ tự cột Bước là thứ tự nên làm. Cột "Trạng thái" lấy t
 | Bước | Dây | Linh kiện nguồn | Chân nguồn | Linh kiện đích | Chân đích | Loại kết nối | Trạng thái | Lưu ý |
 |---|---|---|---|---|---|---|---|---|
 | 3a | W4 | U1 ESP32 DevKit | GND (cạnh 3V3) | S1 DHT22 | GND (−) | Mass | bắt buộc | |
-| 3a | W5 | U1 ESP32 DevKit | GND (cạnh VIN) | S2 module ẩm đất | GND | Mass | bắt buộc | |
+| 3a | W5 | U1 ESP32 DevKit | GND (cạnh VIN) | S2 Capacitive v1.2 | GND | Mass | bắt buộc | |
 | 3b | W1 | U1 ESP32 DevKit | 3V3 | J1 điểm chia 3V3 | — | Nguồn 3,3 V | bắt buộc, ⚠ cách chia | Một chân 3V3 cấp cho hai cảm biến |
 | 3b | W2 | J1 | — | S1 DHT22 | VCC (+) | Nguồn 3,3 V | bắt buộc, ⚠ đang cấp 3V3 hay 5V | DHT22 chạy 3,3–5,5 V |
-| 3b | W3 | J1 | — | S2 module ẩm đất | VCC | Nguồn 3,3 V | bắt buộc, ⚠ đang cấp gì | **Không cấp 5V** (xem mục 5) |
+| 3b | W3 | J1 | — | S2 Capacitive v1.2 | VCC | Nguồn 3,3 V | bắt buộc, ⚠ đang cấp gì | **Không cấp 5V** (xem mục 5) |
 | 4 | W6 | U1 ESP32 DevKit | D18 (GPIO18) | S1 DHT22 | DATA / OUT | Số, 1-wire | firmware + dữ liệu thật | `#define DHTPIN 18` |
-| 4 | W7 | U1 ESP32 DevKit | D34 (GPIO34) | S2 module ẩm đất | AO | Analog | firmware, ⚠ giá trị ≈ 0 | `#define SOIL_PIN 34` |
-| 4 | W8 | S2 module ẩm đất | 2 chân đầu dò | P1 đầu dò | 2 cực | Cáp 2 sợi | ⚠ | Không phân cực |
-| 4 | — | S2 module ẩm đất | DO | — | — | Không nối | firmware không dùng | |
+| 4 | W7 | U1 ESP32 DevKit | D34 (GPIO34) | S2 Capacitive v1.2 | AOUT | Analog | firmware, ⚠ giá trị ≈ 0 | `#define SOIL_PIN 34` |
 | 4 | — | R1 10 kΩ | DATA | — | VCC | Điện trở kéo lên | ⚠ | Chỉ khi S1 là cảm biến 4 chân trần |
 | 8 | W9 | PS1 nguồn USB 5 V | USB | U1 | micro-USB | Cáp USB | ⚠ loại nguồn | |
 
@@ -77,7 +75,7 @@ Nếu dùng đế **ESP32-CAM-MB**, không cần C1–C5. Chỉ cần cắm ESP3
 
 Xem `DurianCare_BOM.csv`. Danh sách tối thiểu:
 
-- **Trạm cảm biến:** U1, S1, S2 + P1, dây jumper, cáp USB và nguồn 5 V (PS1). Thêm R1 10 kΩ nếu S1 là cảm biến 4 chân trần.
+- **Trạm cảm biến:** U1, S1, S2, dây jumper, cáp USB và nguồn 5 V (PS1). Thêm R1 10 kΩ nếu S1 là cảm biến 4 chân trần.
 - **Camera:** U2, một bộ nạp (adapter USB-TTL 3,3 V **hoặc** đế ESP32-CAM-MB), nguồn 5 V ≥ 1 A (PS2) cho vận hành.
 - **Dụng cụ:** đồng hồ vạn năng (bắt buộc cho mục 5), máy tính có Arduino IDE / arduino-cli với core ESP32.
 
@@ -93,7 +91,7 @@ Không có bằng chứng dự án dùng breadboard, cảm biến ánh sáng, c�
    - Module 3 chân (`+`, `out`, `−`) thường đã có điện trở kéo lên, không cần R1.
    - Cảm biến trần 4 chân, nhìn mặt lưới từ trái sang phải: 1 VCC, 2 DATA, 3 bỏ trống, 4 GND. Loại này cần R1 10 kΩ nối
      DATA với VCC (datasheet AM2302 gợi ý 5,1 kΩ).
-3. **S2:** module so sánh LM393 có 4 chân `VCC GND DO AO` và 2 chân nối đầu dò P1. Chỉ dùng `AO`.
+3. **S2:** Capacitive Soil Moisture Sensor v1.2, một bo liền, đầu nối 3 chân `GND VCC AOUT`. **Không** dùng mô-đun LM393 của bản YL-69 cũ.
 4. **U2 ESP32-CAM:**
    - Hàng chân bên trái: `5V GND IO12 IO13 IO15 IO14 IO2 IO4`.
    - Hàng chân bên phải: `3V3 IO16 IO0 GND VCC U0R U0T GND`.
@@ -118,7 +116,7 @@ Không có bằng chứng dự án dùng breadboard, cảm biến ánh sáng, c�
 - Từ J1, W2 đi tới `VCC (+)` của S1 và W3 đi tới `VCC` của S2.
 - U1 chỉ có **một** chân 3V3, nên phải chia nguồn. Có thể dùng thanh nguồn breadboard, dây chữ Y hoặc mối hàn.
   ⚠ Cách đang dùng CẦN XÁC NHẬN.
-- **Không** lấy nguồn cho S2 từ `VIN`/`5V`. AO của module này tỉ lệ với VCC: cấp 5 V thì AO có thể lên tới khoảng 4–5 V,
+- **Không** lấy nguồn cho S2 từ `VIN`/`5V`. Bản v1.2 có mạch ổn áp khác nhau tùy lô; nếu không có ổn áp, cấp 5 V làm AOUT vượt 3,3 V,
   vượt mức 3,3 V tối đa của GPIO34.
 
 ## 6. Bước 4 — Nối tín hiệu
@@ -126,9 +124,7 @@ Không có bằng chứng dự án dùng breadboard, cảm biến ánh sáng, c�
 ![Bước 4 — tín hiệu](assembly/step3_signals.png)
 
 - W6: `D18` → `DATA/OUT` của S1.
-- W7: `D34` → `AO` của S2.
-- W8: hai chân đầu dò của S2 → hai cực của P1. Đầu dò không phân cực.
-- `DO` của S2 để trống.
+- W7: `D34` → `AOUT` của S2.
 - Không đổi sang chân khác. Firmware cố định GPIO18 và GPIO34; GPIO34 thuộc ADC1, nên vẫn đọc được khi Wi-Fi bật
   (ADC2 thì không).
 
@@ -141,7 +137,7 @@ Không có bằng chứng dự án dùng breadboard, cảm biến ánh sáng, c�
 | 1 | `3V3` ↔ `GND` của U1 | **Không** thông mạch (không chập) |
 | 2 | `VCC` của S2 ↔ `VIN` của U1 | Không thông (S2 không lấy 5 V) |
 | 3 | `D18` ↔ `DATA` của S1 | Thông |
-| 4 | `D34` ↔ `AO` của S2 | Thông; `D34` ↔ `DO` **không** thông |
+| 4 | `D34` ↔ `AOUT` của S2 | Thông |
 | 5 | `GND` của S1, S2 ↔ `GND` của U1 | Thông |
 | 6 | Nếu có R1: `DATA` ↔ `VCC` của S1 | ≈ 10 kΩ (hoặc 5,1 kΩ) |
 
@@ -151,11 +147,11 @@ Không có bằng chứng dự án dùng breadboard, cảm biến ánh sáng, c�
 |---|---|---|---|
 | 7 | `3V3` – `GND` tại U1 | 3,2–3,4 V | Rút USB, tìm chập mạch |
 | 8 | `VCC` – `GND` tại S1 và S2 | 3,2–3,4 V | Kiểm tra W1–W3 và điểm chia J1 |
-| 9 | `AO` – `GND`, đầu dò ngoài không khí (khô) | Lớn, gần mức VCC | Nếu ≈ 0 V: AO chập GND, mất VCC, sai chân hoặc module hỏng |
-| 10 | `AO` – `GND`, đầu dò cắm trong nước/đất ướt | Nhỏ hơn rõ rệt so với lúc khô | Nếu không đổi: đầu dò hoặc cáp W8 hỏng |
-| 11 | `AO` lớn nhất | ≤ 3,3 V | Nếu > 3,3 V: S2 đang cấp 5 V. Rút điện ngay |
+| 9 | `AOUT` – `GND`, đầu dò ngoài không khí (khô) | Lớn, gần mức VCC | Nếu ≈ 0 V: AOUT chập GND, mất VCC, sai chân hoặc module hỏng |
+| 10 | `AOUT` – `GND`, đầu dò cắm trong nước/đất ướt | Nhỏ hơn rõ rệt so với lúc khô | Nếu không đổi: đầu dò hỏng hoặc dây AOUT hở |
+| 11 | `AOUT` lớn nhất | ≤ 3,3 V | Nếu > 3,3 V: S2 đang cấp 5 V. Rút điện ngay |
 
-Hiện log thật cho thấy giá trị thô của AO ≈ 0 gần như mọi lần (có một lần 1566). Phải làm các phép đo 9–11 trước khi
+Hiện log thật cho thấy giá trị thô của AOUT ≈ 0 gần như mọi lần (có một lần 1566). Phải làm các phép đo 9–11 trước khi
 tin số liệu độ ẩm đất. Hằng số hiệu chuẩn `3200 → 0 %` và `1200 → 100 %` trong firmware là số thực nghiệm; hiệu chuẩn
 lại sau khi sửa dây.
 
@@ -204,7 +200,7 @@ lại sau khi sửa dây.
 
 - [ ] Đúng model U1/U2, đã đọc chữ in cạnh chân (mục 4).
 - [ ] S2 cấp **3V3**, không phải 5 V.
-- [ ] `D34` nối `AO`, không phải `DO`.
+- [ ] `D34` nối thẳng `AOUT` của S2, không qua LM393.
 - [ ] `D18` nối `DATA`; có R1 nếu S1 là cảm biến 4 chân trần.
 - [ ] Không có chân nào của U1 nối với `VIN` ngoài cáp USB.
 - [ ] Đã đo không chập `3V3`–`GND` (mục 7, phép đo 1).
@@ -219,9 +215,9 @@ lại sau khi sửa dây.
 |---|---|---|
 | DATA DHT22 nhầm chân / lỏng | Log in `DHT22: ⏳ Đang đợi phản hồi...`, không có nhiệt độ | Kiểm tra W6 về D18, nguồn S1, R1 |
 | DHT22 thiếu điện trở kéo lên | Đọc lúc được lúc không, NaN | Thêm R1 nếu là cảm biến trần |
-| AO cắm nhầm DO | Giá trị chỉ là 0 hoặc 4095, đổi đột ngột theo biến trở | Chuyển W7 sang AO |
-| S2 mất VCC hoặc AO chập GND | Giá trị thô ≈ 0 mọi lúc (giống log hiện tại) | Đo theo mục 7 phép đo 8–9 |
-| S2 cấp 5 V | AO > 3,3 V, có thể hỏng GPIO34 | Rút điện, chuyển S2 sang 3V3 |
+| Còn cắm qua mô-đun LM393 cũ | Giá trị sai hoặc không đổi | Bỏ LM393, nối thẳng `AOUT` → `D34` |
+| S2 mất VCC hoặc AOUT chập GND | Giá trị thô ≈ 0 mọi lúc (giống log hiện tại) | Đo theo mục 7 phép đo 8–9 |
+| S2 cấp 5 V | AOUT > 3,3 V, có thể hỏng GPIO34 | Rút điện, chuyển S2 sang 3V3 |
 | Dùng chân ADC2 thay GPIO34 | Đọc lỗi khi Wi-Fi bật | Giữ GPIO34 (ADC1) |
 | ESP32-CAM: TX/RX không chéo | Không thấy log, upload báo không kết nối | Đảo C3/C4 |
 | ESP32-CAM: quên tháo IO0–GND | Board kẹt ở `waiting for download`, camera không chạy | Tháo C5, nhấn RST |
@@ -234,7 +230,7 @@ lại sau khi sửa dây.
 | Thiết bị | Tín hiệu | GPIO | Nhãn trên board | Hướng | Nguồn |
 |---|---|---|---|---|---|
 | U1 | DHT22 DATA | 18 | D18 | vào/ra (1-wire) | `#define DHTPIN 18` |
-| U1 | Ẩm đất AO | 34 | D34 | vào analog, ADC1_CH6 | `#define SOIL_PIN 34` |
+| U1 | Ẩm đất AOUT | 34 | D34 | vào analog, ADC1_CH6 | `#define SOIL_PIN 34` |
 | U2 | UART0 RX / TX | 3 / 1 | U0R / U0T | nạp, log | ROM bootloader |
 | U2 | Chọn chế độ khởi động + XCLK | 0 | IO0 | vào (khi boot) / ra XCLK | `XCLK_GPIO_NUM 0` |
 | U2 | LED flash | 4 | IO4 | ra | `LED_GPIO_NUM 4` |

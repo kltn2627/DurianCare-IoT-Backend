@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+import unittest.mock
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -36,6 +37,36 @@ def build_chunk() -> IndexedChunk:
         index=0,
         total=1,
     )
+
+
+class EmbeddingQuotaTest(unittest.TestCase):
+    """A new server embeds the whole knowledge base at once and hits the per-minute Gemini quota."""
+
+    def setUp(self) -> None:
+        self.service = RagService(settings)
+        self.service._vector_store = unittest.mock.Mock()
+        patcher = unittest.mock.patch("app.services.rag_service.time.sleep")
+        self.sleep = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_waits_for_the_quota_and_stores_every_chunk_once(self) -> None:
+        quota = RuntimeError("429 RESOURCE_EXHAUSTED")
+        self.service._vector_store.add_documents.side_effect = [None, quota, None, None]
+        self.service._add_chunks(list(range(120)), [str(i) for i in range(120)])
+        stored = [call.kwargs["ids"] for call in self.service._vector_store.add_documents.call_args_list]
+        self.assertEqual([len(ids) for ids in stored], [50, 50, 50, 20])
+        self.assertEqual(stored[1], stored[2])
+        self.sleep.assert_called_once()
+
+    def test_gives_up_after_the_last_attempt_and_on_other_errors(self) -> None:
+        self.service._vector_store.add_documents.side_effect = RuntimeError("429 RESOURCE_EXHAUSTED")
+        with self.assertRaises(RuntimeError):
+            self.service._add_chunks(["a"], ["1"])
+        self.assertEqual(self.sleep.call_count, 3)
+        self.service._vector_store.add_documents.side_effect = ValueError("disk full")
+        with self.assertRaises(ValueError):
+            self.service._add_chunks(["a"], ["1"])
+        self.assertEqual(self.sleep.call_count, 3)
 
 
 class RagServiceTest(unittest.TestCase):

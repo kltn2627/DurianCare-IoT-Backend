@@ -59,7 +59,7 @@ Nên dùng hub có nguồn riêng (5 V ≥ 2 A, cắm tường; laptop chỉ n�
 
 - Mỗi board chỉ lấy nguồn từ **một** cáp USB. **Không** cấp thêm 5 V ngoài vào chân 5V/3V3 khi USB đang cắm; chưa xác minh đế ESP32-CAM-MB và DevKit có diode chặn dòng ngược.
 - Không cấp 5 V vào chân 3V3.
-- Cảm biến đất lấy 3V3 của ESP32 (5 V có thể làm tín hiệu AO vượt 3,3 V và hỏng GPIO34).
+- Cảm biến đất lấy 3V3 của ESP32 (Capacitive v1.2: VCC → 3V3, GND → GND, AOUT → D34; không dùng mô-đun LM393).
 - Cáp: USB 2.0 data + power ngắn (≤ 1 m), lõi đủ dày. Cáp chỉ sạc (không data) vẫn cấp nguồn được nhưng không nạp được firmware.
 
 ## 6. Wi-Fi: nguyên nhân chính khi camera không kết nối
@@ -149,7 +149,7 @@ Firmware tự xử lý phần còn lại:
 ## 8. Cảm biến đất và hiệu chuẩn
 
 - UI chỉ hiển thị phần trăm khi đầu dò hợp lệ **và** đã hiệu chuẩn.
-- Đo 31/10: raw dao động 0–4095, tức chân ADC thả nổi (`UNSTABLE`). Hãy kiểm tra dây AO, VCC 3V3 và GND.
+- Đo 31/10: raw dao động 0–4095, tức chân ADC thả nổi (`UNSTABLE`). Hãy kiểm tra dây AOUT, VCC 3V3 và GND.
 - Hiệu chuẩn:
   1. Đo raw khi đầu dò trong đất khô → `SOIL_DRY_RAW`.
   2. Đo raw khi đầu dò trong đất bão hòa nước → `SOIL_WET_RAW`.

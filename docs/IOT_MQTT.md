@@ -34,7 +34,7 @@ Cấu hình EMQX nằm trong biến môi trường `EMQX_AUTHENTICATION` và `EM
 ## Firmware
 
 - `arduino/sketch_jul25a/dc_mqtt.*`, hằng số `DC_MQTT_*` trong `duriancare_config.h`. Cần thư viện **PubSubClient** (Nick O'Leary).
-- Broker = host của Backend `http://` tìm được (Server URL trong NVS hoặc beacon), cổng 1883. Backend `https://` (cloud) chưa có broker TLS nên thiết bị giữ HTTP.
+- Broker = host của Backend tìm được (Server URL trong NVS hoặc beacon). `http://` (LAN) → cổng 1883; `https://` (cloud) → MQTT **TLS cổng 8883**, kiểm tra chứng chỉ bằng bundle CA của ESP32 (từ firmware 2.2.0).
 - Broker chưa kết nối, gửi lỗi, hoặc sai token (thử lại sau 5 phút): số đo đi bằng HTTP, không mất mẫu.
 - Tắt MQTT: `#define DC_MQTT_ENABLED 0`.
 
@@ -48,4 +48,11 @@ Log khi thiết bị gửi qua MQTT: `📡 [IoT Push] MQTT OK -> duriancare/devi
 
 ## Triển khai cloud
 
-Mở cổng 1883 ra Internet là không mã hóa. Khi deploy: dùng listener TLS 8883 của EMQX với chứng chỉ thật, đổi `DC_MQTT_PORT` và dùng `WiFiClientSecure` trong `dc_mqtt.cpp`, hoặc giữ thiết bị ngoài LAN ở HTTPS.
+```text
+ESP32 ──TLS 8883──> mqtt-tls (nginx) ──1883, mạng Docker──> EMQX ──> iot-service
+```
+
+- Cổng 1883 không mở ra internet. `mqtt-tls` (`infrastructure/deploy/mqtt-tls/`) giải mã TLS bằng chính chứng chỉ Let's Encrypt mà Caddy xin cho `API_DOMAIN`, tự nạp lại khi chứng chỉ được gia hạn.
+- Xác thực không đổi: username = clientid = `device_uid`, password = token thiết bị; EMQX hỏi `iot-service` cho từng kết nối và từng topic.
+- Thiết bị chỉ kết nối TLS khi đã có giờ đúng (NTP) và đã có token (kích hoạt bằng mã nhận). Lúc chờ, hoặc khi MQTT lỗi, số đo đi qua HTTPS.
+- Dòng log khi kết nối được: `[mqtt] Đã kết nối broker api.duriancare.io.vn:8883 qua TLS`.

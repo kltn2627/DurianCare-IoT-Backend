@@ -171,7 +171,7 @@ jobs:
           config --quiet
 
       # The VPS stack (docs/DEPLOY_VPS.md): base file + production override, rendered with the example env
-      # (placeholder secrets only). Also checks that nothing but Caddy publishes a public port.
+      # (placeholder secrets only). Also checks that only Caddy (80/443) and mqtt-tls (8883) publish public ports.
       - name: Validate production override
         run: |
           cp infrastructure/deploy/env.production.example /tmp/ci-prod.env
@@ -187,7 +187,8 @@ jobs:
                     for name, s in services.items()}
           public = {name: ports for name, ports in public.items() if ports}
           print("publicly published:", {n: [p["published"] for p in ps] for n, ps in public.items()})
-          assert set(public) == {"caddy"}, f"only caddy may publish public ports, got {sorted(public)}"
+          published = {name: {str(p["published"]) for p in ports} for name, ports in public.items()}
+          assert published == {"caddy": {"80", "443"}, "mqtt-tls": {"8883"}}, f"unexpected public ports: {published}"
           PY
 
       - name: Validate Caddyfile
@@ -197,7 +198,7 @@ jobs:
             caddy:2.8.4-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
       - name: Shell syntax of deploy scripts
-        run: for f in infrastructure/deploy/*.sh; do bash -n "$f"; done
+        run: for f in infrastructure/deploy/*.sh infrastructure/deploy/mqtt-tls/*.sh; do bash -n "$f"; done
 
   docker-build:
     name: Docker build (${{ matrix.service }})

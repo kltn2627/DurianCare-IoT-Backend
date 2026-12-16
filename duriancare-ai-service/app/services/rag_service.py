@@ -106,6 +106,12 @@ DISEASE_NAME_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 
+# First start on a new server: see RagService._add_chunks.
+EMBEDDING_BATCH_SIZE = 50
+EMBEDDING_MAX_ATTEMPTS = 4
+EMBEDDING_RETRY_SECONDS = 61
+
+
 def llm_response_text(response: Any) -> str:
     """Plain answer text of a LangChain chat response.
 
@@ -124,6 +130,11 @@ def llm_response_text(response: Any) -> str:
                 parts.append(part["text"])
         return "".join(parts).strip()
     return ""
+
+
+def is_rate_limited(error: BaseException) -> bool:
+    text = str(error)
+    return "RESOURCE_EXHAUSTED" in text or "429" in text
 
 
 class RagInitializationError(RuntimeError):
@@ -589,6 +600,7 @@ class RagService:
         self,
         scanned_documents: list[IndexedDocument],
         scanned_chunks: list[IndexedChunk],
+        save_manifest: bool = True,
     ) -> None:
         if self._embeddings is None:
             self._vector_store = None
@@ -600,6 +612,8 @@ class RagService:
             self.state.indexed_files = len(scanned_documents)
             self.state.last_indexed_at = datetime.now(timezone.utc).isoformat()
             self._bm25 = self._build_bm25(self._chunks)
+            if not save_manifest:
+                return
             self._save_manifest(
                 {
                     "documents": {
@@ -649,10 +663,39 @@ class RagService:
                 new_or_changed_records.append(record)
 
         if new_or_changed_records:
-            self._index_documents(new_or_changed_records, manifest)
+            try:
+                self._index_documents(new_or_changed_records, manifest)
+            except Exception as exception:
+                if not is_rate_limited(exception):
+                    raise
+                # Quota used up (for example the daily limit): answer from keyword search for now. The manifest
+                # keeps only the documents that were really indexed, so the next start continues from there.
+                logger.warning("Embedding quota exhausted; using keyword search until the next restart")
+                self._embeddings = None
+                self.state.embedding_ready = False
+                self._ensure_vector_store(scanned_documents, scanned_chunks, save_manifest=False)
+                return
 
         self._save_manifest(manifest)
         self._load_documents_from_vector_store()
+
+    def _add_chunks(self, chunks: list[Any], chunk_ids: list[str]) -> None:
+        """Embed and store in small batches, waiting out the per-minute embedding quota.
+
+        A new server embeds the whole knowledge base at once, which is more than the 100 requests per minute of
+        the free Gemini tier.
+        """
+        for start in range(0, len(chunks), EMBEDDING_BATCH_SIZE):
+            end = start + EMBEDDING_BATCH_SIZE
+            for attempt in range(EMBEDDING_MAX_ATTEMPTS):
+                try:
+                    self._vector_store.add_documents(chunks[start:end], ids=chunk_ids[start:end])
+                    break
+                except Exception as exception:
+                    if not is_rate_limited(exception) or attempt == EMBEDDING_MAX_ATTEMPTS - 1:
+                        raise
+                    logger.warning("Embedding quota reached; continuing in %s seconds", EMBEDDING_RETRY_SECONDS)
+                    time.sleep(EMBEDDING_RETRY_SECONDS)
 
     def _ensure_vector_store_object(self) -> None:
         from langchain_chroma import Chroma
@@ -662,89 +705,6 @@ class RagService:
             persist_directory=str(self.settings.chroma_path),
             embedding_function=self._embeddings,
         )
-
-    def _index_documents(
-        self,
-        documents: list[IndexedDocument],
-        manifest: dict[str, Any],
-    ) -> None:
-        if self._vector_store is None:
-            return
-
-        from langchain_core.documents import Document
-        from langchain_text_splitters import RecursiveCharacterTextSplitter
-
-        splitter = RecursiveCharacterTextSplitter(
-            chunk_size=self.settings.rag_chunk_size,
-            chunk_overlap=self.settings.rag_chunk_overlap,
-        )
-        for document in documents:
-            source_path = Path(document.source)
-            raw_text = self._read_document_text(source_path)
-            raw_documents = [
-                Document(
-                    page_content=raw_text,
-                    metadata={
-                        "document_id": document.document_id,
-                        "source": document.source,
-                        "source_type": document.source_type,
-                        "checksum": document.checksum,
-                        "language": document.language,
-                        "topic": document.topic,
-                        "disease": document.disease,
-                        "section": document.section,
-                        "title": document.title,
-                        "file_size": document.file_size,
-                    },
-                )
-            ]
-            chunk_documents = splitter.split_documents(raw_documents)
-            if not chunk_documents:
-                continue
-
-            chunk_ids: list[str] = []
-            for index, chunk in enumerate(chunk_documents):
-                chunk_id = f"{document.document_id}:{index}"
-                chunk.metadata.update(
-                    {
-                        "document_id": document.document_id,
-                        "chunk_id": chunk_id,
-                        "chunk_index": index,
-                        "chunk_total": len(chunk_documents),
-                        "source": document.source,
-                        "source_type": document.source_type,
-                        "checksum": document.checksum,
-                        "language": document.language,
-                        "topic": document.topic,
-                        "disease": document.disease,
-                        "section": document.section,
-                        "title": document.title,
-                    }
-                )
-                chunk_ids.append(chunk_id)
-
-            previous = manifest.get("documents", {}).get(document.document_id)
-            if previous is not None:
-                previous_ids = previous.get("chunk_ids", [])
-                if previous_ids:
-                    self._delete_ids(previous_ids)
-
-            self._vector_store.add_documents(chunk_documents, ids=chunk_ids)
-            manifest.setdefault("documents", {})[document.document_id] = {
-                "source": document.source,
-                "source_type": document.source_type,
-                "checksum": document.checksum,
-                "language": document.language,
-                "topic": document.topic,
-                "disease": document.disease,
-                "section": document.section,
-                "title": document.title,
-                "indexed_at": document.indexed_at,
-                "file_size": document.file_size,
-                "chunk_ids": chunk_ids,
-                "chunk_count": len(chunk_ids),
-            }
-            manifest["last_indexed_at"] = datetime.now(timezone.utc).isoformat()
 
     def _delete_documents_from_store(
         self,
@@ -2923,7 +2883,7 @@ class RagService:
             if previous and previous.get("chunk_ids"):
                 self._delete_ids(list(previous["chunk_ids"]))
 
-            self._vector_store.add_documents(chunk_documents, ids=chunk_ids)
+            self._add_chunks(chunk_documents, chunk_ids)
             manifest.setdefault("documents", {})[document.document_id] = {
                 "source": document.source,
                 "source_type": document.source_type,
@@ -2939,6 +2899,7 @@ class RagService:
                 "chunk_count": len(chunk_ids),
             }
             manifest["last_indexed_at"] = datetime.now(timezone.utc).isoformat()
+            self._save_manifest(manifest)  # an interrupted first start continues with the next document
 
     def _delete_ids(self, chunk_ids: list[str]) -> None:
         if self._vector_store is None or not chunk_ids:

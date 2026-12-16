@@ -24,7 +24,7 @@ W, H = 1700, 1080  # canvas units (px at 1:1 in draw.io)
 
 # ── Components: box (x, y, w, h) and pins (name, side, offset from top, verified) ──────────────
 COMPONENTS = [
-    {"id": "U1", "title": "U1  ESP32 DevKit (ESP32-D0WD-V3)", "sub": "esp32-01 · firmware sketch_jul25a 1.3.0",
+    {"id": "U1", "title": "U1  ESP32 DevKit (ESP32-D0WD-V3)", "sub": "esp32-01 · firmware sketch_jul25a 2.2.0",
      "box": (560, 230, 220, 420),
      "pins": [("3V3", "L", 50), ("GND", "L", 110), ("GPIO18", "L", 190), ("GPIO34 / ADC1_CH6", "L", 300),
               ("VIN 5V", "R", 50)]},
@@ -33,9 +33,9 @@ COMPONENTS = [
      "pins": [("VCC", "R", 40), ("DATA", "R", 80), ("GND", "R", 120)]},
     {"id": "R1", "title": "R1  10 kΩ", "sub": "kéo lên DATA (?)",
      "box": (400, 190, 36, 70), "pins": [], "dashed": True, "title_xy": (446, 214)},
-    {"id": "S2", "title": "S2  Cảm biến độ ẩm đất", "sub": "đầu dò YL-69 + bo so sánh",
+    {"id": "S2", "title": "S2  Cảm biến độ ẩm đất", "sub": "Capacitive v1.2 (điện dung)",
      "box": (150, 450, 170, 190),
-     "pins": [("VCC", "R", 40), ("GND", "R", 80), ("AO", "R", 120), ("DO", "R", 160)]},
+     "pins": [("VCC", "R", 40), ("GND", "R", 80), ("AOUT", "R", 120)]},
     {"id": "P1", "title": "P1  Nguồn USB 5 V", "sub": "cáp micro-USB (chưa xác minh)",
      "box": (840, 470, 150, 60), "pins": [], "dashed": True, "title_xy": (840, 556)},
     # Camera node — a different device and firmware
@@ -59,7 +59,7 @@ NETS = [
 # Signal wires: (from comp, from pin, to comp, to pin, verified, waypoints)
 WIRES = [
     ("S1", "DATA", "U1", "GPIO18", True, []),
-    ("S2", "AO", "U1", "GPIO34 / ADC1_CH6", True, []),
+    ("S2", "AOUT", "U1", "GPIO34 / ADC1_CH6", True, []),
     ("P1", None, "U1", "VIN 5V", False, [(935, 280)]),
     ("P2", None, "U2", "5V", False, []),
     ("J1", None, "U2", "U0R / GPIO3", False, []),
@@ -74,7 +74,7 @@ EXTRA_DASHED = [  # polylines in canvas coordinates
 ]
 R1_SUPPLY = (418, 172)  # 3V3 symbol position for the pull-up
 JUNCTIONS = [(418, 310)]
-NOT_CONNECTED = [("S2", "DO")]
+NOT_CONNECTED = []
 IO0_NOTE = (1070, 590, "IO0 nối GND khi nạp, để hở khi chạy")
 
 SECTIONS = [
@@ -85,7 +85,7 @@ SECTIONS = [
 NOTES = [
     "Nét liền: chân đã khai báo trong firmware. DHT22→GPIO18 đã có dữ liệu thật (33 °C / 81 %, 22/10/2026).",
     "Nét đứt / dấu (?): nguồn cấp, điện trở kéo lên, bộ nạp — chưa có bằng chứng, cần xác nhận trên mạch thật.",
-    "S2 phải cấp 3,3 V: nếu cấp 5 V, AO có thể vượt 3,3 V của ADC ESP32. Log ghi raw = 0 gần như mọi lần đọc → kiểm tra dây AO/VCC.",
+    "S2 cấp 3,3 V, nối thẳng AOUT → GPIO34 (không qua LM393). Raw ≈ 0 → kiểm tra dây AOUT/VCC. Chưa hiệu chuẩn.",
     "GPIO34 thuộc ADC1, chỉ nhập, không phải chân strapping; dùng được khi Wi-Fi bật (ADC2 thì không).",
     "U2 không nối cảm biến ngoài. Các chân camera OV2640 (DVP) là cố định trên board AI-Thinker, xem bảng pin trong HARDWARE.md.",
     "Báo cáo B ghi DHT22 ở GPIO23 và cảm biến mưa ở GPIO35: firmware hiện tại không dùng hai chân này.",

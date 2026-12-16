@@ -7,7 +7,7 @@ PostgreSQL hoặc Docker; điểm nào không có bằng chứng được ghi "C
 
 ```
 ESP32 cảm biến (esp32-01, COM3)                 ESP32-CAM-001 (COM4)
-  DHT22 (GPIO18) + đầu dò đất YL-69/LM393 (GPIO34)   OV2640, AI-Thinker, PSRAM
+  DHT22 (GPIO18) + đầu dò đất Capacitive v1.2 (GPIO34)  OV2640, AI-Thinker, PSRAM
         │ Wi-Fi STA                                    │ Wi-Fi STA
         │ nghe UDP 4210 ◄──── beacon trên Windows ────►│ nghe UDP 4210
         │ POST /api/v1/sensors/data                    │ POST /api/v1/public/cameras/{register,heartbeat}
