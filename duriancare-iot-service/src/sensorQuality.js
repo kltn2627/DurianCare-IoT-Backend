@@ -27,6 +27,18 @@ function sensorQualityStatements(schema) {
          (dht_status IS NULL OR dht_status IN (${inList(DHT_STATUSES)})) AND
          (soil_status IS NULL OR soil_status = 'OK' OR soil_moisture IS NULL));
      EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
+    // Both sensors failing at once leaves only the diagnosis. V2 rejected that row, so a connected station
+    // was reported OFFLINE. Replaced only while the old definition is in place.
+    `DO $$ BEGIN
+       IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                       WHERE conrelid = '${telemetry}'::regclass AND conname = 'ck_telemetry_has_measurement'
+                         AND pg_get_constraintdef(oid) LIKE '%dht_status%') THEN
+         ALTER TABLE ${telemetry} DROP CONSTRAINT IF EXISTS ck_telemetry_has_measurement;
+         ALTER TABLE ${telemetry} ADD CONSTRAINT ck_telemetry_has_measurement CHECK (
+           temperature IS NOT NULL OR humidity IS NOT NULL OR light IS NOT NULL OR soil_moisture IS NOT NULL
+           OR soil_status IS NOT NULL OR dht_status IS NOT NULL);
+       END IF;
+     END $$`,
   ];
 }
 

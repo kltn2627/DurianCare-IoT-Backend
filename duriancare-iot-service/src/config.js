@@ -143,11 +143,16 @@ module.exports = {
   httpTelemetryAlertsEnabled: process.env.IOT_HTTP_TELEMETRY_ALERTS_ENABLED === "true",
   // Lifetime of a device claim code issued at provisioning (single use, stored hashed).
   claimCodeTtlHours: positiveNumber("IOT_CLAIM_CODE_TTL_HOURS", 72),
+  // Simulated soil moisture (demo aid). Off: none is generated and the read APIs return only measured soil.
+  simulatedSoilEnabled: process.env.IOT_LIVE_SOIL_FILL === "true",
   iotThresholds: {
     temperatureHigh: Number(process.env.IOT_TEMPERATURE_HIGH || 38),
     temperatureLow: Number(process.env.IOT_TEMPERATURE_LOW || 15),
     humidityHigh: Number(process.env.IOT_HUMIDITY_HIGH || 95),
     humidityLow: Number(process.env.IOT_HUMIDITY_LOW || 45),
+    // Same band the dashboards and the AI analysis use to classify soil (60–85 % = optimal).
+    soilMoistureHigh: Number(process.env.IOT_SOIL_MOISTURE_HIGH || 85),
+    soilMoistureLow: Number(process.env.IOT_SOIL_MOISTURE_LOW || 60),
     lightHigh: Number(process.env.IOT_LIGHT_HIGH || 4095),
     lightLow: Number(process.env.IOT_LIGHT_LOW || 0)
   }

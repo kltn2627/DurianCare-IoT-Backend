@@ -43,4 +43,18 @@ async function ensureTelemetryProvenanceSchema(pool, schema) {
   for (const statement of provenanceStatements(schema)) await pool.query(statement);
 }
 
-module.exports = { SOURCE_DEVICE, SOURCE_SYNTHETIC, provenanceStatements, ensureTelemetryProvenanceSchema };
+/**
+ * SQL for history reads: simulated soil moisture is left out unless the demo switch is on. Simulated rows
+ * that held nothing else are skipped, so they do not appear as empty samples.
+ */
+function soilVisibility(simulatedSoilEnabled) {
+  return simulatedSoilEnabled
+    ? { soil: "soil_moisture", rows: "TRUE" }
+    : {
+      soil: `(CASE WHEN source = '${SOURCE_DEVICE}' THEN soil_moisture END)`,
+      rows: `(source = '${SOURCE_DEVICE}' OR temperature IS NOT NULL OR humidity IS NOT NULL)`,
+    };
+}
+
+module.exports = {
+  soilVisibility, SOURCE_DEVICE, SOURCE_SYNTHETIC, provenanceStatements, ensureTelemetryProvenanceSchema };

@@ -155,3 +155,12 @@ test("disabled rules close open alerts silently and notify:false never publishes
   assert.equal(quiet.rows.length, 1);
   assert.equal(quiet.published.length, 0);
 });
+
+test("the fixed service thresholds cover temperature, humidity and soil moisture", () => {
+  const { iotThresholds } = require("../src/config");
+  const { checks } = effectiveChecks({ id: "d", farm_id: "f", cultivation_area_id: null }, [], iotThresholds);
+  const bounds = Object.fromEntries(checks.map((c) => [c.type, c.threshold]));
+  assert.deepEqual([bounds.TEMPERATURE_LOW, bounds.TEMPERATURE_HIGH], [15, 38]);
+  assert.deepEqual([bounds.HUMIDITY_LOW, bounds.HUMIDITY_HIGH], [45, 95]);
+  assert.deepEqual([bounds.SOIL_MOISTURE_LOW, bounds.SOIL_MOISTURE_HIGH], [60, 85]);
+});
