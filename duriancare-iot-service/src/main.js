@@ -439,6 +439,7 @@ app.get("/api/v1/sensors/history", async (request, response) => {
 app.use("/api/v1/export-assessment", createAssessmentRouter({
   pool,
   schema: postgresSchema,
+  farmAccessClient,
 }));
 
 // Public traceability — no authentication required, exposed by gateway
