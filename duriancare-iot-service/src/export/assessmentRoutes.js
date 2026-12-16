@@ -4,11 +4,33 @@ const express = require("express");
 const { runAssessment } = require("./assessmentService");
 const { VALID_MARKETS, MARKET_NAMES, CHEMICALS } = require("./assessmentData");
 const { generateTraceabilityCode } = require("../public/publicRoutes");
+const { createExportAccess, requireIdentity } = require("./exportAccess");
 
 const VALID_STATUSES = ["PLANNED", "GROWING", "HARVESTING", "EVALUATING", "EXPORTED"];
 
-function createAssessmentRouter({ pool, schema }) {
+function createAssessmentRouter({ pool, schema, farmAccessClient }) {
   const router = express.Router();
+  const access = createExportAccess({ pool, schema, farmAccessClient });
+  router.use(requireIdentity);
+
+  // A batch of another farm answers 404 like an unknown id, so ids cannot be probed.
+  async function requireManagedBatch(req, res, next) {
+    try {
+      const { rows } = await pool.query(
+        `SELECT device_id FROM "${schema}".farming_batches WHERE id::text = $1`, [req.params.id]);
+      if (!rows[0] || !(await access.canAccessDevice(req.actor, rows[0].device_id))) {
+        return res.status(404).json({ error: "Batch not found" });
+      }
+      if (!(await access.canAccessDevice(req.actor, rows[0].device_id, "manage"))) {
+        return res.status(403).json({ error: "Bạn không có quyền quản lý lô của trang trại này." });
+      }
+      return next();
+    } catch (err) {
+      console.error("[export-assessment] Access check failed:", err.message);
+      return res.status(err.status || 500).json({ error: "Failed to check access to the batch" });
+    }
+  }
+
   const telemetryTable = `"${schema}".telemetry`;
   const capturesTable  = `"${schema}".camera_captures`;
   const assessTable    = `"${schema}".export_assessments`;
@@ -30,6 +52,7 @@ function createAssessmentRouter({ pool, schema }) {
     const batchTable = `"${schema}".farming_batches`;
     const chemTable  = `"${schema}".batch_chemical_applications`;
     try {
+      const deviceIds = await access.readableDeviceIds(req.actor);
       const result = await pool.query(
         `SELECT fb.id, fb.batch_code, fb.device_id, fb.cam_device_id,
                 fb.variety, fb.farm_name, fb.start_date, fb.harvest_date,
@@ -46,13 +69,15 @@ function createAssessmentRouter({ pool, schema }) {
                 ) AS chemical_applications
          FROM ${batchTable} fb
          LEFT JOIN ${chemTable} bc ON bc.batch_id = fb.id
+         WHERE LOWER(fb.device_id) = ANY($1::text[])
          GROUP BY fb.id
          ORDER BY fb.created_at DESC`,
+        [deviceIds]
       );
       return res.json({ batches: result.rows });
     } catch (err) {
       console.error("[export-assessment] Batches failed:", err.message);
-      return res.status(500).json({ error: "Failed to retrieve batches" });
+      return res.status(err.status || 500).json({ error: "Failed to retrieve batches" });
     }
   });
 
@@ -80,10 +105,10 @@ function createAssessmentRouter({ pool, schema }) {
       const chemTable  = `"${schema}".batch_chemical_applications`;
       try {
         const batchRow = await pool.query(
-          `SELECT device_id, target_market, harvest_date FROM ${batchTable} WHERE id = $1`,
-          [batch_id]
+          `SELECT device_id, target_market, harvest_date FROM ${batchTable} WHERE id::text = $1`,
+          [String(batch_id)]
         );
-        if (batchRow.rowCount === 0) {
+        if (batchRow.rowCount === 0 || !(await access.canAccessDevice(req.actor, batchRow.rows[0].device_id))) {
           return res.status(404).json({ error: `batch_id not found: ${batch_id}` });
         }
         const b = batchRow.rows[0];
@@ -101,7 +126,7 @@ function createAssessmentRouter({ pool, schema }) {
         }
       } catch (err) {
         console.error("[export-assessment] Batch lookup failed:", err.message);
-        return res.status(500).json({ error: "Batch lookup failed: " + err.message });
+        return res.status(err.status || 500).json({ error: "Batch lookup failed" });
       }
     }
 
@@ -116,6 +141,10 @@ function createAssessmentRouter({ pool, schema }) {
     }
 
     try {
+      if (!(await access.canAccessDevice(req.actor, device_id.trim()))) {
+        return res.status(403).json({ error: "Thiết bị này không thuộc trang trại của bạn." });
+      }
+
       // Pull last 30 days of sensor data
       const thirtyDaysAgo = new Date(Date.now() - 30 * 86400_000).toISOString();
       const [sensorResult, diagnosisResult] = await Promise.all([
@@ -174,7 +203,7 @@ function createAssessmentRouter({ pool, schema }) {
       });
     } catch (err) {
       console.error("[export-assessment] Evaluate failed:", err.message);
-      return res.status(500).json({ error: "Assessment failed: " + err.message });
+      return res.status(err.status || 500).json({ error: "Assessment failed" });
     }
   });
 
@@ -185,15 +214,16 @@ function createAssessmentRouter({ pool, schema }) {
     const offset = Math.max(parseInt(req.query.offset, 10) || 0,  0);
 
     try {
+      const deviceIds = await access.readableDeviceIds(req.actor);
       const result = await pool.query(
         `SELECT id, device_id, target_market, overall_score, residue_score,
                 env_score, disease_score, phi_score, soil_score,
                 risk_summary, recommendations, harvest_date, assessed_at
          FROM ${assessTable}
-         WHERE ($1::text IS NULL OR device_id = $1)
+         WHERE ($1::text IS NULL OR device_id = $1) AND LOWER(device_id) = ANY($4::text[])
          ORDER BY assessed_at DESC
          LIMIT $2 OFFSET $3`,
-        [device_id || null, limit, offset]
+        [device_id || null, limit, offset, deviceIds]
       );
 
       return res.json({
@@ -207,12 +237,12 @@ function createAssessmentRouter({ pool, schema }) {
       });
     } catch (err) {
       console.error("[export-assessment] History failed:", err.message);
-      return res.status(500).json({ error: "Failed to retrieve assessment history" });
+      return res.status(err.status || 500).json({ error: "Failed to retrieve assessment history" });
     }
   });
 
   // ── PATCH /batches/:id/status — update lifecycle status ──────────────────
-  router.patch("/batches/:id/status", async (req, res) => {
+  router.patch("/batches/:id/status", requireManagedBatch, async (req, res) => {
     const { id } = req.params;
     const { status } = req.body ?? {};
 
@@ -246,7 +276,7 @@ function createAssessmentRouter({ pool, schema }) {
   });
 
   // ── POST /batches/:id/finalize — export batch, generate traceability code ─
-  router.post("/batches/:id/finalize", async (req, res) => {
+  router.post("/batches/:id/finalize", requireManagedBatch, async (req, res) => {
     const { id } = req.params;
     const batchTable = `"${schema}".farming_batches`;
 
@@ -303,7 +333,7 @@ function createAssessmentRouter({ pool, schema }) {
       });
     } catch (err) {
       console.error("[export-assessment] Finalize failed:", err.message);
-      return res.status(500).json({ error: "Failed to finalize batch: " + err.message });
+      return res.status(500).json({ error: "Failed to finalize batch" });
     }
   });
 
