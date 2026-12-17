@@ -1,0 +1,10 @@
+{
+  "analysis": {
+    "analyzer": {
+      "vi_text": { "type": "custom", "tokenizer": "standard", "filter": ["lowercase", "asciifolding"] }
+    },
+    "normalizer": {
+      "vi_sort": { "type": "custom", "filter": ["lowercase", "asciifolding"] }
+    }
+  }
+}

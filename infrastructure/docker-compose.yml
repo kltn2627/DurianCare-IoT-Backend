@@ -264,6 +264,9 @@ services:
       DEFAULT_ADMIN_PASSWORD: ${DEFAULT_ADMIN_PASSWORD:-}
       DEFAULT_ADMIN_FULL_NAME: ${DEFAULT_ADMIN_FULL_NAME:-DurianCare Administrator}
       DEFAULT_ADMIN_PHONE_NUMBER: ${DEFAULT_ADMIN_PHONE_NUMBER:-0900000000}
+    volumes:
+      # Engineer certificates, knowledge covers and community media must survive a container rebuild.
+      - auth_uploads:/app/uploads
     depends_on:
       config-server:
         condition: service_healthy
@@ -577,6 +580,8 @@ services:
       ELASTICSEARCH_URIS: http://elasticsearch:9200
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       SEARCH_INDEX_TOPIC: search.document.upsert
+      AUTH_SERVICE_URL: http://duriancare-auth-service:8081
+      AI_SERVICE_URL: http://duriancare-ai-service:8000
     depends_on:
       config-server:
         condition: service_healthy
@@ -664,4 +669,5 @@ volumes:
   ai_vector_store:
   ai_artifacts:
   iot_uploads:
+  auth_uploads:
   elasticsearch_data:

@@ -62,6 +62,15 @@ class AuthEventListenerTest {
     }
 
     @Test
+    void sendsReviewOutcomeToTheEngineer() {
+        listener.handle("{\"eventType\":\"ENGINEER_APPROVED\",\"email\":\"ks@example.com\",\"fullName\":\"Lan\",\"note\":null}");
+        listener.handle("{\"eventType\":\"ENGINEER_REJECTED\",\"email\":\"ks@example.com\",\"fullName\":\"Lan\",\"note\":\"Thiếu bằng\"}");
+
+        verify(emailService).sendEngineerReviewEmail("ks@example.com", "Lan", true, null);
+        verify(emailService).sendEngineerReviewEmail("ks@example.com", "Lan", false, "Thiếu bằng");
+    }
+
+    @Test
     void ignoresMalformedPayloadWithoutThrowing() {
         assertThatCode(() -> listener.handle("{broken")).doesNotThrowAnyException();
         verifyNoInteractions(emailService);

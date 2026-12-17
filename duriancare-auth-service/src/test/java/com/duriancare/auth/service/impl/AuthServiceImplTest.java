@@ -135,6 +135,26 @@ class AuthServiceImplTest {
     }
 
     @Test
+    void approvalStandsAndIsAnnouncedEvenWhenTheEventCannotBePublished() {
+        java.util.UUID id = java.util.UUID.randomUUID();
+        User engineer = new User("ks@example.com", "hash", UserStatus.PENDING_APPROVAL, UserRole.ENGINEER);
+        com.duriancare.auth.entity.EngineerApplication application =
+                new com.duriancare.auth.entity.EngineerApplication(engineer, "Viện", "Bệnh cây", 5, "Giới thiệu");
+        when(engineerApplicationRepository.findByIdAndStatus(
+                id, com.duriancare.auth.domain.EngineerApplicationStatus.PENDING_REVIEW))
+                .thenReturn(java.util.Optional.of(application));
+        org.mockito.Mockito.doThrow(new IllegalStateException("kafka down"))
+                .when(eventPublisher).publish(any(com.duriancare.auth.event.EngineerReviewedEvent.class));
+
+        authService.approveEngineerApplication(id);
+
+        assertThat(engineer.getStatus()).isEqualTo(UserStatus.ACTIVE);
+        verify(eventPublisher).publish(org.mockito.ArgumentMatchers
+                .<com.duriancare.auth.event.EngineerReviewedEvent>argThat(event ->
+                        event.eventType().equals("ENGINEER_APPROVED") && event.email().equals("ks@example.com")));
+    }
+
+    @Test
     void registerRejectsPrivilegedRole() {
         when(userRepository.existsByEmailIgnoreCase("admin@example.com")).thenReturn(false);
 

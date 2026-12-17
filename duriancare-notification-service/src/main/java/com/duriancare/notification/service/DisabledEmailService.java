@@ -23,4 +23,9 @@ public class DisabledEmailService implements EmailService {
                 "Email delivery is disabled",
                 new IllegalStateException("MAIL_ENABLED=false"));
     }
+
+    @Override
+    public void sendEngineerReviewEmail(String recipient, String fullName, boolean approved, String reason) {
+        // The decision is already visible in the app; without SMTP there is nothing to deliver or retry.
+    }
 }

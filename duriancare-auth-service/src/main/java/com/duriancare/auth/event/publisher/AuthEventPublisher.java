@@ -1,6 +1,7 @@
 package com.duriancare.auth.event.publisher;
 
 import com.duriancare.auth.config.AuthProperties;
+import com.duriancare.auth.event.EngineerReviewedEvent;
 import com.duriancare.auth.event.UserRegisteredEvent;
 import com.duriancare.auth.exception.EventPublicationException;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -34,9 +35,16 @@ public class AuthEventPublisher {
     }
 
     public void publish(UserRegisteredEvent event) {
+        serializeAndPublish(event.email(), event);
+    }
+
+    public void publish(EngineerReviewedEvent event) {
+        serializeAndPublish(event.email(), event);
+    }
+
+    private void serializeAndPublish(String key, Object event) {
         try {
-            String payload = objectMapper.writeValueAsString(event);
-            publishWithRetry(event.email(), payload);
+            publishWithRetry(key, objectMapper.writeValueAsString(event));
         } catch (JsonProcessingException exception) {
             throw new EventPublicationException("Unable to serialize authentication event", exception);
         }

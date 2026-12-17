@@ -46,6 +46,32 @@ public class SmtpEmailService implements EmailService {
     }
   }
 
+  @Override
+  public void sendEngineerReviewEmail(String recipient, String fullName, boolean approved, String reason) {
+    try {
+      MimeMessage message = mailSender.createMimeMessage();
+      MimeMessageHelper helper = new MimeMessageHelper(message, false, StandardCharsets.UTF_8.name());
+      helper.setFrom(properties.fromAddress(), properties.fromName());
+      helper.setTo(recipient);
+      helper.setSubject(approved
+          ? "DurianCare - Hồ sơ kỹ sư đã được duyệt"
+          : "DurianCare - Hồ sơ kỹ sư chưa được duyệt");
+      helper.setText(buildReviewBody(fullName, approved, reason));
+      mailSender.send(message);
+    } catch (MessagingException | UnsupportedEncodingException | RuntimeException exception) {
+      throw new EmailDeliveryException("Unable to deliver engineer review email", exception);
+    }
+  }
+
+  static String buildReviewBody(String fullName, boolean approved, String reason) {
+    String greeting = "Xin chào " + (fullName == null || fullName.isBlank() ? "bạn" : fullName.trim()) + ",\n\n";
+    String content = approved
+        ? "Hồ sơ kỹ sư của bạn đã được quản trị viên duyệt. Bạn có thể đăng nhập DurianCare bằng email này.\n"
+        : "Hồ sơ kỹ sư của bạn chưa được duyệt."
+            + (reason == null || reason.isBlank() ? "\n" : "\nLý do: " + reason.trim() + "\n");
+    return greeting + content + "\nTrân trọng,\nĐội ngũ DurianCare\n";
+  }
+
   private String buildPlainTextBody(String otp, long ttlMinutes) {
     return """
         DurianCare - Mã xác nhận đăng nhập
