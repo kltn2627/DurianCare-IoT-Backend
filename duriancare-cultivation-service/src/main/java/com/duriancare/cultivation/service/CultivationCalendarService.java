@@ -544,7 +544,10 @@ public class CultivationCalendarService {
                 null,
                 null,
                 now,
-                now));
+                now,
+                copy(request.agriculturalInputIds()),
+                trimToNull(request.targetPestOrDisease()),
+                trimToNull(request.biologicalControlReason())));
         audit(AuditAction.CULTIVATION_ACTIVITY_CREATED, "CultivationActivity", saved.id(), null, null,
                 Map.of("activityType", saved.activityType().name(), "status", saved.status().name()));
         return saved;
@@ -591,7 +594,8 @@ public class CultivationCalendarService {
                 current.status(),
                 request.assignedUserIds() == null ? current.assignedUserIds() : copy(request.assignedUserIds()),
                 current.approvalRequired(), current.approvedBy(), current.approvedAt(), current.rejectionReason(),
-                current.version(), current.createdAt(), Instant.now()));
+                current.version(), current.createdAt(), Instant.now(), current.agriculturalInputIds(),
+                current.targetPestOrDisease(), current.biologicalControlReason()));
         audit(AuditAction.CULTIVATION_ACTIVITY_UPDATED, "CultivationActivity", saved.id(), null, null,
                 Map.of("status", saved.status().name()));
         return saved;
@@ -724,6 +728,26 @@ public class CultivationCalendarService {
 
     public java.util.Optional<LocalDate> safeHarvestDate(String cultivationSeasonId) {
         return safeHarvestDateCalculator.earliestSafeHarvestDate(inputUsagesForSeason(cultivationSeasonId));
+    }
+
+    public AgriculturalInput createAgriculturalInput(CultivationActor actor,
+            CultivationCalendarDtos.CreateAgriculturalInputRequest request) {
+        requireStandardAdministrator(actor);
+        if (request.status() == InputStatus.USER_RECORDED) {
+            throw new IllegalArgumentException("Catalog inputs cannot be stored as user recorded");
+        }
+        return createAgriculturalInput(request);
+    }
+
+    /** The shared catalog, plus the user's own records when asked; reviewers and administrators see every record. */
+    public List<AgriculturalInput> listAgriculturalInputs(CultivationActor actor, BiologicalLevel biologicalLevel,
+            InputStatus status, boolean includeUserRecorded) {
+        boolean seesAll = Set.of("ADMIN", "EXPERT", "ENGINEER").contains(actor.role().toUpperCase(Locale.ROOT));
+        return listAgriculturalInputs(biologicalLevel, status).stream()
+                .filter(input -> input.status() != InputStatus.USER_RECORDED
+                        || (includeUserRecorded && (seesAll || (input.userRecordedMetadata() != null
+                                && actor.userId().equals(input.userRecordedMetadata().recordedBy())))))
+                .toList();
     }
 
     public AgriculturalInput createAgriculturalInput(CultivationCalendarDtos.CreateAgriculturalInputRequest request) {
@@ -1271,7 +1295,8 @@ public class CultivationCalendarService {
                 current.scheduledEndAt(), current.recurrenceRule(), current.priority(), status,
                 current.assignedUserIds(),
                 current.approvalRequired(), approvedBy, approvedAt, rejectionReason, current.version(),
-                current.createdAt(), Instant.now()));
+                current.createdAt(), Instant.now(), current.agriculturalInputIds(), current.targetPestOrDisease(),
+                current.biologicalControlReason()));
     }
 
     private static void requirePendingApproval(CultivationActivity activity) {
@@ -1338,7 +1363,7 @@ public class CultivationCalendarService {
                 || (request.treatedArea() != null && request.treatedArea().signum() < 0)) {
             throw new IllegalArgumentException("Usage measurements must not be negative");
         }
-        if (input.status() != InputStatus.VERIFIED) {
+        if (input.status() != InputStatus.VERIFIED && input.status() != InputStatus.USER_RECORDED) {
             throw new IllegalArgumentException("Only verified agricultural inputs can be used");
         }
         if (input.biologicalLevel() == BiologicalLevel.PROHIBITED) {
@@ -1351,7 +1376,8 @@ public class CultivationCalendarService {
 
     private boolean requiresChemicalApproval(AgriculturalInput input) {
         return input.biologicalLevel() == BiologicalLevel.CHEMICAL
-                || input.biologicalLevel() == BiologicalLevel.RESTRICTED_CHEMICAL;
+                || input.biologicalLevel() == BiologicalLevel.RESTRICTED_CHEMICAL
+                || input.status() == InputStatus.USER_RECORDED;
     }
 
     private List<AgriculturalInput> loadInputs(List<String> ids) {
