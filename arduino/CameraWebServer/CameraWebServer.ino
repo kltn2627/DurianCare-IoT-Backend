@@ -2,6 +2,10 @@
 // DurianCare — ESP32-CAM AI-Thinker (OV2640, PSRAM)
 // ======================================================================================================
 // CHANGELOG
+// 3.1.3 (2026-12-17) — chạy ổn định với Backend trên internet (đã thử trên ESP32-CAM-001).
+//   + HTTPS: mọi lượt gọi dùng chung một kết nối giữ sẵn (ảnh xem trước 2,7 s -> 0,2 s; hết lỗi thiếu RAM cho TLS thứ hai).
+//   + Giới hạn bắt tay TLS 8 s (mặc định 120 s dài hơn watchdog -> camera tự khởi động lại).
+//   + Server URL https:// đã lưu: chỉ dùng máy chủ đó, không nhảy sang Backend trên máy tính cùng mạng.
 // 3.0.0 (2026-11-19) — cloud-ready, camera ĐẨY ảnh. CHƯA KIỂM THỬ TRÊN PHẦN CỨNG (chỉ biên dịch).
 //   + Tìm Backend dùng chung với trạm cảm biến (dc_endpoint.*): Server URL NVS -> beacon UDP 4210 v1
 //     -> DURIANCARE_CLOUD_BASE_URL. http:// (LAN) và https:// (CA bundle của core, không setInsecure()).
@@ -90,6 +94,14 @@ static uint32_t s_uploadFailures = 0, s_timeRejects = 0;
 static dc::HttpChannel s_http;      // register/heartbeat/activate/upload
 static dc::HttpChannel s_poll;      // poll lệnh (keep-alive khi HTTPS)
 
+// HTTPS: đăng ký, heartbeat, lệnh, ảnh và live dùng CHUNG một kết nối giữ sẵn (s_poll). ESP32-CAM không đủ RAM cho hai
+// phiên TLS, và mỗi lần bắt tay mất ~2,5 s (live sẽ đứng hình mỗi lần poll). HTTP trong LAN: mỗi việc một kênh như cũ.
+static dc::HttpResponse sendVia(dc::HttpChannel &lanChannel, dc::HttpRequest &req) {
+  if (!req.url.startsWith("https://")) return lanChannel.send(req);
+  req.keepAlive = true;
+  return s_poll.send(req);
+}
+
 enum CamState {
   CS_BOOT, CS_PORTAL, CS_WIFI_CONNECTING, CS_CAMERA_INITIALIZING, CS_CAMERA_READY, CS_REGISTERING_BACKEND, CS_ONLINE,
   CS_CAMERA_INIT_FAILED, CS_CAMERA_STREAM_FAILED, CS_BACKEND_UNREACHABLE, CS_REGISTRATION_FAILED
@@ -146,7 +158,7 @@ static bool syncTimeFromBackend() {
   req.connectTimeoutMs = HTTP_CONNECT_TIMEOUT_MS;
   req.responseTimeoutMs = HTTP_TIMEOUT_MS;
   req.maxBody = 512;
-  dc::HttpResponse res = s_http.send(req);
+  dc::HttpResponse res = sendVia(s_http, req);
   if (res.code != 200 || !dc::timeSetFromHttpDate(res.date)) {
     Serial.printf("[time] Header Date của Backend không dùng được (%s).\n", dc::errorText(res.code).c_str());
     return false;
@@ -304,6 +316,7 @@ static void fillDiagnostics(JsonObject d) {
 static void activateIfNeeded() {
   const dc::NetSettings &cfg = dc::settings();
   if (cfg.claim.length() == 0 || !timeReached(millis(), s_nextActivationMs)) return;
+  if (dc::endpointBase().startsWith("https://") && !dc::timeValid()) return;  // HTTPS cần giờ NTP: thử ngay khi có giờ
   JsonDocument doc;
   doc["device_id"] = CAMERA_ID;
   doc["claim_code"] = cfg.claim;
@@ -318,7 +331,7 @@ static void activateIfNeeded() {
   req.bodyLen = body.length();
   req.connectTimeoutMs = HTTP_CONNECT_TIMEOUT_MS;
   req.responseTimeoutMs = HTTP_TIMEOUT_MS;
-  dc::HttpResponse res = s_http.send(req);
+  dc::HttpResponse res = sendVia(s_http, req);
   dc::endpointReport(res.code);
   if (res.code == 200) {
     JsonDocument rd;
@@ -378,7 +391,7 @@ static int postRegistry(const char *path) {
   req.responseTimeoutMs = HTTP_TIMEOUT_MS;
   req.maxBody = REGISTRY_MAX_RESPONSE_BYTES;
   Serial.printf("[registry] POST %s (camera %s, %s)\n", req.url.c_str(), CAMERA_ID, dc::endpointSourceName());
-  dc::HttpResponse res = s_http.send(req);
+  dc::HttpResponse res = sendVia(s_http, req);
   dc::endpointReport(res.code);
   if (res.code <= 0) {
     Serial.printf("[registry] Lỗi kết nối (%s) sau %lums.\n", dc::errorText(res.code).c_str(), res.elapsedMs);
@@ -534,7 +547,7 @@ static void pushLiveFrame() {
   req.maxBody = 256;
   req.keepAlive = true;
   esp_task_wdt_reset();
-  dc::HttpResponse res = s_live.send(req);
+  dc::HttpResponse res = sendVia(s_live, req);
   esp_camera_fb_return(fb);
   if (res.code == 200) {
     s_liveFrames++;
@@ -578,7 +591,7 @@ static void reportCommandFailure(const char *commandId, const char *error) {
   req.headerCount = 1;
   req.connectTimeoutMs = HTTP_CONNECT_TIMEOUT_MS;
   req.responseTimeoutMs = HTTP_TIMEOUT_MS;
-  dc::HttpResponse res = s_http.send(req);
+  dc::HttpResponse res = sendVia(s_http, req);
   Serial.printf("[command] Báo lỗi %s cho lệnh %s: %s\n", error, commandId, dc::errorText(res.code).c_str());
 }
 
@@ -636,7 +649,7 @@ static void captureAndUpload(const char *commandId, const char *reason, bool pre
   dc::HttpResponse res;
   for (int attempt = 0; attempt <= FRAME_UPLOAD_RETRIES; attempt++) {
     esp_task_wdt_reset();
-    res = s_http.send(req);
+    res = sendVia(s_http, req);
     if (res.code > 0) break;  // chỉ thử lại lỗi mạng
   }
   size_t bytes = fb->len;

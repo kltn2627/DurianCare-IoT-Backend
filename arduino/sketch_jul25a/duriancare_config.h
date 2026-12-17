@@ -50,6 +50,9 @@
 #define DC_MQTT_RETRY_MAX_MS         60000UL
 #define DC_MQTT_AUTH_RETRY_MS        300000UL  // sai token: thử lại sau 5 phút (HTTP vẫn gửi số đo)
 
+// ===== HTTPS =====
+#define DC_HTTPS_HANDSHAKE_S         8        // mặc định của core là 120 s: dài hơn watchdog, thiết bị tự khởi động lại
+
 // ===== Wi-Fi + portal =====
 #define DC_WIFI_ATTEMPT_TIMEOUT_MS   20000UL
 #define DC_WIFI_RETRY_MIN_MS         5000UL

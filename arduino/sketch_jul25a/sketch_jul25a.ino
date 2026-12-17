@@ -2,6 +2,9 @@
 // DurianCare — trạm cảm biến ESP32 DevKit (DHT22 GPIO18 + Capacitive Soil Moisture Sensor v1.2 AOUT GPIO34)
 // ======================================================================================================
 // CHANGELOG
+// 2.2.1 (2026-12-17) — giữ đúng máy chủ cloud.
+//   + Server URL https:// đã lưu: chỉ dùng máy chủ đó, không nhảy sang Backend trên máy tính cùng mạng (beacon UDP).
+//   + Chưa có giờ NTP: chờ, không tính là lỗi máy chủ; có giờ là kích hoạt và gửi ngay (trước đây chờ 60 s).
 // 2.2.0 (2026-12-16) — MQTT qua TLS cho cloud + cảm biến đất điện dung v1.2.
 //   + Backend https:// -> MQTT TLS cổng 8883 cùng host, kiểm tra chứng chỉ bằng bundle CA; LAN http:// giữ 1883.
 //   + Nhận token mới sau khi kích hoạt thì kết nối broker ngay, không chờ hết backoff sai token.
@@ -59,7 +62,7 @@ extern "C" int rom_phy_get_vdd33();
 // 1. THIẾT BỊ
 // ======================================================
 const char *deviceId = "esp32-01";
-const char *FIRMWARE_VERSION = "2.2.0";
+const char *FIRMWARE_VERSION = "2.2.1";
 
 const unsigned long DEFAULT_SEND_INTERVAL_MS = 10000;  // 10 giây (mặc định khi chưa có cấu hình từ xa)
 const unsigned long BACKOFF_MAX_MS           = 60000;
@@ -161,6 +164,7 @@ SoilReading readSoil() {
 void activateIfNeeded() {
   const dc::NetSettings &cfg = dc::settings();
   if (cfg.claim.length() == 0 || !timeReached(millis(), nextActivationMs)) return;
+  if (isHttps() && !dc::timeValid()) return;  // HTTPS cần giờ NTP: thử ngay khi có giờ
   JsonDocument doc;
   doc["device_id"] = deviceId;
   doc["claim_code"] = cfg.claim;
@@ -224,6 +228,12 @@ void sendSensorData(bool online) {
                   dc::endpointReady() ? dc::endpointBase().c_str() : "chưa có");
     return;
   }
+  if (isHttps() && !dc::timeValid()) {
+    Serial.println("[time] Đang chờ giờ Internet (NTP) để mở kết nối bảo mật — thử lại sau 3 s.");
+    nextSendMs = millis() + 3000;
+    return;
+  }
+  if (isHttps() && dc::settings().secret.length() == 0 && dc::settings().claim.length() > 0) return;  // đang kích hoạt
 
   JsonDocument doc;
   doc["device_id"] = deviceId;
