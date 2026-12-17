@@ -66,6 +66,18 @@ function parseSensorQuality(body = {}) {
 }
 
 /** Drops measurements the device itself declared invalid. */
+// Same scale as approximateSoilPercent in the Web and Mobile apps (lib/iot/soil.ts), so an alert quotes the
+// percentage the user sees. Dry: measured on the station's probe in open air. Wet: typical for this probe type.
+const SOIL_RAW_DRY = 3390;
+const SOIL_RAW_WET = 1200;
+
+/** Approximate percentage of an uncalibrated probe, for alerts only (never stored as a measurement). */
+function approximateSoilPercent({ soilStatus, soilRaw }) {
+  if (soilStatus !== "UNCALIBRATED" || !Number.isInteger(soilRaw)) return null;
+  const percent = ((SOIL_RAW_DRY - soilRaw) / (SOIL_RAW_DRY - SOIL_RAW_WET)) * 100;
+  return Math.round(Math.min(100, Math.max(0, percent)));
+}
+
 function applySensorQuality({ temperature, humidity, soilMoisture }, quality) {
   const soilValid = quality.soilStatus === null || quality.soilStatus === "OK";
   const dhtValid = quality.dhtStatus !== "SENSOR_ERROR";
@@ -85,6 +97,7 @@ module.exports = {
   DHT_STATUSES,
   SOIL_STATUSES,
   applySensorQuality,
+  approximateSoilPercent,
   ensureSensorQualitySchema,
   hasDiagnosis,
   parseSensorQuality,

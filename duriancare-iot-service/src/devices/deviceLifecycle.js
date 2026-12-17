@@ -150,7 +150,7 @@ function sameHash(a, b) {
 const DEFAULT_RULES = (thresholds) => [
   { metric: "TEMPERATURE", min: thresholds.temperatureLow, max: thresholds.temperatureHigh },
   { metric: "HUMIDITY", min: thresholds.humidityLow, max: thresholds.humidityHigh },
-  { metric: "SOIL_MOISTURE", min: thresholds.soilMoistureLow, max: thresholds.soilMoistureHigh },
+  { metric: "SOIL_MOISTURE", min: thresholds.soilMoistureLow, max: thresholds.soilMoistureHigh, hysteresis: 3 },
   { metric: "LIGHT", min: thresholds.lightLow, max: thresholds.lightHigh },
 ];
 
@@ -185,7 +185,7 @@ function effectiveChecks(device, storedRules, thresholds) {
       continue;
     }
     const fallback = DEFAULT_RULES(thresholds).find((d) => d.metric === metric);
-    if (fallback) add(metric, fallback.min, fallback.max, { hysteresis: 0, severity: "WARNING", notify: true, ruleId: null });
+    if (fallback) add(metric, fallback.min, fallback.max, { hysteresis: fallback.hysteresis || 0, severity: "WARNING", notify: true, ruleId: null });
   }
   return { checks, disabledMetrics: [...chosen.values()].filter((r) => !r.enabled).map((r) => r.metric), explicit: chosen.size > 0 };
 }

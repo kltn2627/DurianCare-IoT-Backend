@@ -34,7 +34,7 @@ const { recordDeviceSeen, httpTelemetryEvent } = require("./telemetryRegistry");
 const { ensureTelemetryProvenanceSchema } = require("./telemetryProvenance");
 const { soilVisibility } = require("./telemetryProvenance");
 const { startLiveSoilFill } = require("./liveSoilFill");
-const { applySensorQuality, ensureSensorQualitySchema, hasDiagnosis, parseSensorQuality } = require("./sensorQuality");
+const { applySensorQuality, approximateSoilPercent, ensureSensorQualitySchema, hasDiagnosis, parseSensorQuality } = require("./sensorQuality");
 const { TOKEN_HEADER, authenticateSensor, ensureDeviceAuthSchema } = require("./devices/deviceAuth");
 const { configTopic, createBrokerAuthHandlers, deviceUidFromTelemetryTopic } = require("./mqtt/brokerAuth");
 const { measurementRangeError, parseOptionalRssi } = require("./sensorRanges");
@@ -299,10 +299,15 @@ async function ingestSensorReading(body, { deviceUid, token, viaBroker }) {
 
     // Same threshold engine (dedupe + recovery) for both transports. MQTT readings are always evaluated;
     // HTTP readings when the service flag is on or the farm has configured its own alert rules.
-    await evaluateAlertsForDevice(registryDevice, httpTelemetryEvent({
-      id: row.id, deviceId: row.device_id, temperature: temp, humidity: hum,
-      soilMoisture: soil, receivedAt: now.toISOString()
-    }), { force: viaBroker || config.httpTelemetryAlertsEnabled });
+    // An uncalibrated probe alerts on its approximate percentage, the one the dashboards show.
+    const approximateSoil = soil === null ? approximateSoilPercent(quality) : null;
+    await evaluateAlertsForDevice(registryDevice, {
+      ...httpTelemetryEvent({
+        id: row.id, deviceId: row.device_id, temperature: temp, humidity: hum,
+        soilMoisture: soil ?? approximateSoil, receivedAt: now.toISOString()
+      }),
+      soilApproximate: approximateSoil !== null
+    }, { force: viaBroker || config.httpTelemetryAlertsEnabled });
 
     // Remote configuration: in the HTTP response, or on the MQTT config topic. The device echoes
     // config_version in its next reading once applied.
