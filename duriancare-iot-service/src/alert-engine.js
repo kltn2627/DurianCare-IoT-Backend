@@ -288,7 +288,8 @@ async function evaluateOfflineDevices({
 }
 
 async function openOrTouchAlert({ alertsTable, device, now = new Date(), policy, pool, rule, telemetry, threshold, value }) {
-  const message = alertMessage(rule.type, device, value, threshold);
+  const approximate = rule.field === "soilMoisture" && telemetry.soilApproximate === true;
+  const message = alertMessage(rule.type, device, value, threshold, approximate);
   const existing = await pool.query(
     `UPDATE ${alertsTable}
      SET measured_value = $3,
@@ -381,13 +382,13 @@ async function recoverAlert({ alertsTable, device, now = new Date(), policy, poo
   return result.rows[0] || null;
 }
 
-function alertMessage(type, device, value, threshold) {
+function alertMessage(type, device, value, threshold, approximate = false) {
   const name = device.name || device.device_uid;
   if (type === "DEVICE_OFFLINE") {
     return `${name} mất kết nối hơn ${Math.round(threshold / 60)} phút.`;
   }
   const unit = /^(HUMIDITY|SOIL_MOISTURE)/.test(type) ? "%" : /^TEMPERATURE/.test(type) ? "°C" : "";
-  return `${name}: ${ALERT_LABELS[type] || type} (${value}${unit}, ngưỡng ${threshold}${unit}).`;
+  return `${name}: ${ALERT_LABELS[type] || type} (${approximate ? "khoảng " : ""}${value}${unit}, ngưỡng ${threshold}${unit}).`;
 }
 
 function toIsoOrNull(value) {

@@ -743,7 +743,23 @@ class DoubleModelDiseaseClassifier:
         )
         if min_fraction <= 0.0:
             return True
-        return self._vegetation_fraction(image) >= min_fraction
+        return (
+            self._vegetation_fraction(image) >= min_fraction
+            # In a dim room the ESP32-CAM tints the whole frame green, so a bare ceiling passes the check above
+            # (up to 0.87). A real leaf is still green once that tint is removed. Measured on 56 camera photos: empty scenes
+            # reach 0.085, leaves start at 0.12.
+            and self._vegetation_fraction(self._remove_color_cast(image)) >= min(min_fraction, 0.10)
+        )
+
+    @staticmethod
+    def _remove_color_cast(image: "Image.Image") -> "Image.Image":
+        """White-patch balance: scale the channels so the brightest 5 % of the frame becomes neutral grey."""
+        small = image.convert("RGB").resize((96, 96))
+        pixels = sorted(small.getdata(), key=sum)
+        brightest = pixels[int(len(pixels) * 0.95):]
+        means = [max(1.0, sum(pixel[channel] for pixel in brightest) / len(brightest)) for channel in range(3)]
+        gains = [max(means) / mean for mean in means]
+        return small.point([min(255, round(value * gain)) for gain in gains for value in range(256)])
 
     def _assert_crops_valid(
         self,

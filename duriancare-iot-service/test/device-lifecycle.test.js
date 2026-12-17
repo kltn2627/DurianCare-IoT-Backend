@@ -132,6 +132,19 @@ test("an acknowledged alert stays the same episode: no duplicate alert or notifi
   assert.equal(env.published.at(-1).title, "Đã trở lại bình thường");
 });
 
+test("an uncalibrated probe alerts on its approximate percentage and says so", async () => {
+  const { approximateSoilPercent } = require("../src/sensorQuality");
+  assert.equal(approximateSoilPercent({ soilStatus: "UNCALIBRATED", soilRaw: 3390 }), 0);
+  assert.equal(approximateSoilPercent({ soilStatus: "UNCALIBRATED", soilRaw: 1200 }), 100);
+  for (const soilStatus of ["OK", "NO_SIGNAL", "SATURATED", "UNSTABLE", null]) {
+    assert.equal(approximateSoilPercent({ soilStatus, soilRaw: 2000 }), null, String(soilStatus));
+  }
+  const env = memoryAlerts();
+  const soilMoisture = approximateSoilPercent({ soilStatus: "UNCALIBRATED", soilRaw: 3330 });
+  await feed(env, soilMoisture, { telemetry: { soilMoisture, soilApproximate: true, receivedAt: new Date().toISOString() } });
+  assert.match(env.published[0].message, /Đất quá khô \(khoảng 3%, ngưỡng 55%\)/);
+});
+
 test("hysteresis: a reading just above the threshold does not resolve the episode", async () => {
   const env = memoryAlerts();
   await feed(env, 50);
