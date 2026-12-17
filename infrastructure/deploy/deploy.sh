@@ -38,6 +38,10 @@ done
 
 echo "== Start"
 "${COMPOSE[@]}" up -d --remove-orphans
+# git replaces the Caddyfile instead of editing it, so a running Caddy keeps the old one until it restarts.
+if ! docker exec duriancare-caddy cat /etc/caddy/Caddyfile | cmp -s - deploy/Caddyfile; then
+  "${COMPOSE[@]}" restart caddy
+fi
 
 echo "== Wait for the Gateway to be healthy (up to 10 minutes)"
 for _ in $(seq 1 120); do
