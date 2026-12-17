@@ -167,10 +167,12 @@ Trên laptop chạy `backup.sh` tương đương bằng tay (hoặc `docker exec
 
 Bật CD sau khi VPS chạy được bằng tay (mục 1–4):
 
-1. Trên VPS tạo khóa SSH riêng cho GitHub: `ssh-keygen -t ed25519 -f ~/.ssh/github_deploy -N ""`, rồi `cat ~/.ssh/github_deploy.pub >> ~/.ssh/authorized_keys`.
-2. Repo GitHub → *Settings → Secrets and variables → Actions*:
-   - **Secrets**: `VPS_HOST` (IP), `VPS_USER` (ví dụ `root`), `VPS_SSH_KEY` (nội dung file `~/.ssh/github_deploy`), `VPS_PORT` nếu khác 22.
-   - **Variables**: `DEPLOY_ENABLED=true`, `API_DOMAIN=api.duriancare.io.vn`; tùy chọn `DEPLOY_PATH` (mặc định `/opt/duriancare`), `DEPLOY_BRANCH` (mặc định `main`).
-3. Trên VPS repo phải `git fetch` được (repo riêng tư: thêm deploy key chỉ đọc của VPS vào repo).
+Bật một lần từ laptop (Git Bash, đã đăng nhập GitHub trong git):
 
-Mỗi lần deploy: SSH vào VPS, checkout đúng commit vừa qua CI, chạy `infrastructure/deploy/deploy.sh --no-pull`, rồi gọi `https://<API_DOMAIN>/actuator/health` và `/iot/actuator/health` từ GitHub để xác nhận.
+```bash
+./infrastructure/deploy/setup-github-deploy.sh <IP_VPS>
+```
+
+Script tạo khóa SSH riêng cho GitHub, lưu vào Secrets/Variables của repo rồi xóa bản trên laptop. Khóa này **chỉ chạy được** `ci-deploy.sh` trên VPS (không mở được shell) và chỉ nhận commit đã nằm trên `main`. Chạy lại script để đổi khóa. Tạm tắt: đặt Variable `DEPLOY_ENABLED=false`.
+
+Mỗi lần push/merge vào `main`: CI xanh → GitHub SSH vào VPS → checkout đúng commit đó → build lại phần thay đổi → kiểm tra `https://<API_DOMAIN>/actuator/health` và `/iot/actuator/health`. Build lỗi thì bản đang chạy được giữ nguyên. Log trên VPS: `/var/log/duriancare-ci-deploy.log`. Deploy tay: *Actions → Deploy to VPS → Run workflow*.
