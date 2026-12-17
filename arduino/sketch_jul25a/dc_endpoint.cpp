@@ -4,6 +4,7 @@
 // và gói phải đến từ CHÍNH IP nó công bố. Gói legacy "DURIANCARE_SERVER:..." bị bỏ qua.
 #include "dc_endpoint.h"
 #include "duriancare_config.h"
+#include "dc_http.h"
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <ArduinoJson.h>
@@ -27,6 +28,10 @@ static unsigned long s_connectedMs = 0;
 static unsigned long s_waitUntilMs = 0;
 static unsigned long s_roundBackoffMs = DC_ROUND_BACKOFF_MIN_MS;
 static unsigned long s_nextNotDiscoveredLogMs = 0;
+
+// Server URL https:// do người dùng lưu = máy chủ thật trên internet: chỉ dùng máy chủ này. Không chuyển sang beacon
+// LAN (token và mã nhận chỉ đúng với máy chủ đã cấp; một máy tính chạy Backend cùng mạng không được kéo thiết bị về).
+static bool pinnedToServer() { return s_nvsUrl.startsWith("https://"); }
 
 static bool timeReached(unsigned long now, unsigned long at) { return (long)(now - at) >= 0; }
 
@@ -80,8 +85,9 @@ void endpointBegin(const String &storedServer) {
     if (validBaseUrl(cloud)) s_cloudUrl = cloud;
     else Serial.println("[endpoint] DURIANCARE_CLOUD_BASE_URL không hợp lệ — bỏ qua.");
   }
-  Serial.printf("[endpoint] Thứ tự: NVS %s -> beacon UDP %u -> cloud %s\n",
-                s_nvsUrl.length() ? s_nvsUrl.c_str() : "(trống)", DC_DISCOVERY_PORT,
+  Serial.printf("[endpoint] Thứ tự: NVS %s%s -> beacon UDP %u -> cloud %s\n",
+                s_nvsUrl.length() ? s_nvsUrl.c_str() : "(trống)", pinnedToServer() ? " (chỉ dùng máy chủ này)" : "",
+                DC_DISCOVERY_PORT,
                 s_cloudUrl.length() ? s_cloudUrl.c_str() : "(trống)");
 }
 
@@ -173,7 +179,7 @@ static void drainBeacon() {
       s_failed[SRC_BEACON] = false;  // một máy chủ LAN mới xuất hiện: cho phép thử lại ngay
     }
     // LAN đứng trước cloud trong thứ tự; NVS luôn được ưu tiên khi còn dùng được.
-    if (!s_failed[SRC_BEACON] && (s_source == SRC_BEACON || s_source == SRC_CLOUD || s_source == SRC_NONE)) {
+    if (!pinnedToServer() && !s_failed[SRC_BEACON] && (s_source == SRC_BEACON || s_source == SRC_CLOUD || s_source == SRC_NONE)) {
       if (!(s_source == SRC_BEACON && s_base == base)) {
         use(SRC_BEACON, base, "gói beacon UDP 4210 hợp lệ");
         s_waitUntilMs = 0;
@@ -191,10 +197,10 @@ static void choose() {
   unsigned long now = millis();
   if (s_source != SRC_NONE) return;
   if (s_nvsUrl.length() && !s_failed[SRC_NVS]) { use(SRC_NVS, s_nvsUrl, "Server URL đã lưu"); return; }
-  if (beaconFresh() && !s_failed[SRC_BEACON]) { use(SRC_BEACON, s_beaconBase, "gói beacon UDP 4210 hợp lệ"); return; }
+  if (!pinnedToServer() && beaconFresh() && !s_failed[SRC_BEACON]) { use(SRC_BEACON, s_beaconBase, "gói beacon UDP 4210 hợp lệ"); return; }
   bool windowOpen = now - s_connectedMs < DC_DISCOVERY_WINDOW_MS;
   if (windowOpen) return;  // còn trong cửa sổ chờ beacon
-  if (s_cloudUrl.length() && !s_failed[SRC_CLOUD]) { use(SRC_CLOUD, s_cloudUrl, "domain cloud mặc định"); return; }
+  if (!pinnedToServer() && s_cloudUrl.length() && !s_failed[SRC_CLOUD]) { use(SRC_CLOUD, s_cloudUrl, "domain cloud mặc định"); return; }
   bool anyCandidate = s_nvsUrl.length() || s_cloudUrl.length() || s_beaconBase.length();
   if (anyCandidate) {
     // Đã thử hết nguồn trong vòng này: chờ backoff rồi thử lại từ đầu.
@@ -226,6 +232,7 @@ bool endpointReady() {
 
 void endpointReport(int code) {
   if (s_source == SRC_NONE) return;
+  if (code == DC_HTTP_TIME_NOT_SYNCED) return;  // chưa gọi máy chủ (đang chờ giờ NTP): không phải lỗi của máy chủ
   if (code > 0 && code < 500) {
     s_transportFails = 0;
     s_serverErrors = 0;
