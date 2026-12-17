@@ -261,16 +261,23 @@ public class CultivationCalendarController {
     }
 
     @PostMapping("/api/v1/agricultural-inputs")
-    ResponseEntity<?> createAgriculturalInput(@Valid @RequestBody CultivationCalendarDtos.CreateAgriculturalInputRequest request) {
-        var input = service.createAgriculturalInput(request);
+    ResponseEntity<?> createAgriculturalInput(@Valid @RequestBody CultivationCalendarDtos.CreateAgriculturalInputRequest request,
+            @RequestHeader("X-Auth-User-Id") String userId,
+            @RequestHeader(value = "X-Auth-Email", required = false) String email,
+            @RequestHeader("X-Auth-Role") String role) {
+        var input = service.createAgriculturalInput(actor(userId, email, role), request);
         return ResponseEntity.created(URI.create("/api/v1/agricultural-inputs/" + input.id())).body(input);
     }
 
     @GetMapping("/api/v1/agricultural-inputs")
     Object listAgriculturalInputs(
             @RequestParam(required = false) BiologicalLevel biologicalLevel,
-            @RequestParam(required = false) InputStatus status) {
-        return service.listAgriculturalInputs(biologicalLevel, status);
+            @RequestParam(required = false) InputStatus status,
+            @RequestParam(defaultValue = "false") boolean includeUserRecorded,
+            @RequestHeader("X-Auth-User-Id") String userId,
+            @RequestHeader(value = "X-Auth-Email", required = false) String email,
+            @RequestHeader("X-Auth-Role") String role) {
+        return service.listAgriculturalInputs(actor(userId, email, role), biologicalLevel, status, includeUserRecorded);
     }
 
     @GetMapping("/api/v1/agricultural-inputs/{id}")

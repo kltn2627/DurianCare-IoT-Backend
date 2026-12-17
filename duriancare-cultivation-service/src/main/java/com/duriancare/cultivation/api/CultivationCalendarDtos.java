@@ -290,6 +290,8 @@ public final class CultivationCalendarDtos {
                 input.preHarvestIntervalDays(),
                 input.activeIngredients(),
                 input.allowedMarketCodes(),
-                input.prohibitedMarketCodes());
+                input.prohibitedMarketCodes(),
+                input.status(),
+                input.userRecordedMetadata());
     }
 }

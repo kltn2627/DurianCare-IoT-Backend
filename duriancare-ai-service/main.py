@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from starlette.requests import Request
 
+from app.api.material_recognition import router as material_recognition_router
 from app.api.chat import router as chat_router
 from app.api.admin_rag import router as admin_rag_router
 from app.api.rag import router as rag_router
@@ -347,6 +348,7 @@ app.include_router(recommendations_router)
 app.include_router(chat_router)
 app.include_router(rag_router)
 app.include_router(admin_rag_router)
+app.include_router(material_recognition_router)
 
 
 @app.get("/api/v1/runtime-info")
