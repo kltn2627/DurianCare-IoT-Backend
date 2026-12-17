@@ -10,5 +10,6 @@ public record AuthNotificationEvent(
         String fullName,
         String otpCode,
         long expiresInMinutes,
+        String note,
         Instant occurredAt) {
 }

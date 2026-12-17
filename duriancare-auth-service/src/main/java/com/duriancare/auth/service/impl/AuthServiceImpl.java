@@ -1,5 +1,8 @@
 package com.duriancare.auth.service.impl;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import com.duriancare.auth.service.EngineerDocumentContent;
 import com.duriancare.auth.config.AuthProperties;
 import com.duriancare.auth.domain.UserRole;
 import com.duriancare.auth.domain.UserStatus;
@@ -22,6 +25,7 @@ import com.duriancare.auth.entity.EngineerApplicationDocument;
 import com.duriancare.auth.entity.User;
 import com.duriancare.auth.entity.UserPreference;
 import com.duriancare.auth.entity.UserProfile;
+import com.duriancare.auth.event.EngineerReviewedEvent;
 import com.duriancare.auth.event.UserRegisteredEvent;
 import com.duriancare.auth.event.publisher.AuthEventPublisher;
 import com.duriancare.auth.exception.AuthenticationFailedException;
@@ -61,6 +65,8 @@ import org.springframework.web.multipart.MultipartFile;
 
 @Service
 public class AuthServiceImpl implements AuthService {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(AuthServiceImpl.class);
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
@@ -321,6 +327,18 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public EngineerDocumentContent loadEngineerDocument(UUID applicationId, UUID documentId) {
+        EngineerApplicationDocument document = engineerApplicationDocumentRepository
+                .findByIdAndApplication_Id(documentId, applicationId)
+                .orElseThrow(() -> new ResourceNotFoundException("Engineer document was not found"));
+        return new EngineerDocumentContent(
+                document.getFileName(),
+                document.getContentType(),
+                engineerDocumentStorageService.load(document.getObjectKey()));
+    }
+
+    @Override
     @Transactional
     public void approveEngineerApplication(UUID applicationId) {
         approveEngineerApplication(applicationId, null);
@@ -427,6 +445,7 @@ public class AuthServiceImpl implements AuthService {
     }
 
     private void approveApplication(EngineerApplication application, UUID reviewerUserId) {
+        boolean newlyApproved = application.getStatus() != EngineerApplicationStatus.APPROVED;
         application.setStatus(EngineerApplicationStatus.APPROVED);
         application.setRejectionReason(null);
         application.setReviewedAt(LocalDateTime.now(ZoneOffset.UTC));
@@ -436,6 +455,10 @@ public class AuthServiceImpl implements AuthService {
             application.setReviewedBy(reviewer);
         }
         application.getUser().setStatus(UserStatus.ACTIVE);
+        if (newlyApproved) {
+            notifyReviewed(EngineerReviewedEvent.approved(
+                    application.getUser().getEmail(), displayName(application.getUser())));
+        }
     }
 
     private void rejectApplication(EngineerApplication application, String rejectionReason, UUID reviewerUserId) {
@@ -448,6 +471,23 @@ public class AuthServiceImpl implements AuthService {
             application.setReviewedBy(reviewer);
         }
         application.getUser().setStatus(UserStatus.BLOCKED);
+        notifyReviewed(EngineerReviewedEvent.rejected(
+                application.getUser().getEmail(),
+                displayName(application.getUser()),
+                application.getRejectionReason()));
+    }
+
+    /** The decision must stand even when the e-mail event cannot be published. */
+    private void notifyReviewed(EngineerReviewedEvent event) {
+        try {
+            eventPublisher.publish(event);
+        } catch (RuntimeException exception) {
+            LOGGER.warn("Engineer review e-mail event could not be published ({})", event.eventType());
+        }
+    }
+
+    private String displayName(User user) {
+        return user.getProfile() == null ? user.getEmail() : user.getProfile().getFullName();
     }
 
     private EngineerApplication loadApplication(UUID applicationId) {

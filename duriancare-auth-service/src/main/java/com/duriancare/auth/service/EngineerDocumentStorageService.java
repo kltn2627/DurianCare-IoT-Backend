@@ -8,5 +8,7 @@ public interface EngineerDocumentStorageService {
 
     List<StoredEngineerDocument> upload(UUID userId, List<MultipartFile> documents);
 
+    byte[] load(String objectKey);
+
     void delete(String documentUrl);
 }

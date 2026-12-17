@@ -34,6 +34,8 @@ public interface AuthService {
 
     EngineerApplicationDetailResponse getEngineerApplication(UUID applicationId);
 
+    EngineerDocumentContent loadEngineerDocument(UUID applicationId, UUID documentId);
+
     void approveEngineerApplication(UUID applicationId);
 
     void approveEngineerApplication(UUID applicationId, UUID reviewerUserId);

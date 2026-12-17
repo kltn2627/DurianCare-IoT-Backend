@@ -37,7 +37,7 @@ spring:
             - id: cultivation-service
               uri: ${CULTIVATION_SERVICE_URL:http://localhost:8084}
               predicates:
-                - Path=/api/cultivation-schedules/**,/api/v1/cultivation-plans/**,/api/v1/cultivation-activities/**,/api/v1/activity-executions/**,/api/v1/agricultural-inputs/**,/api/v1/residue-standards/**,/api/v1/lab-samples/**,/api/v1/lab-results/**,/api/v1/harvest-batches/**,/api/v1/export-releases/**,/api/v1/compliance-assessments/**,/api/v1/cultivation-seasons/**
+                - Path=/api/v1/cultivation-plans/**,/api/v1/cultivation-activities/**,/api/v1/activity-executions/**,/api/v1/agricultural-inputs/**,/api/v1/residue-standards/**,/api/v1/lab-samples/**,/api/v1/lab-results/**,/api/v1/harvest-batches/**,/api/v1/export-releases/**,/api/v1/compliance-assessments/**,/api/v1/cultivation-seasons/**
             - id: iot-service
               uri: ${IOT_SERVICE_URL:http://localhost:3001}
               predicates:

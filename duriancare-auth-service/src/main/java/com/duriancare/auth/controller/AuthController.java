@@ -17,11 +17,14 @@ import com.duriancare.auth.domain.UserStatus;
 import com.duriancare.auth.security.AuthenticatedUser;
 import com.duriancare.auth.exception.InvalidTokenException;
 import com.duriancare.auth.service.AuthService;
+import com.duriancare.auth.service.EngineerDocumentContent;
 import jakarta.validation.Valid;
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.List;
 import java.security.Principal;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -107,6 +110,24 @@ public class AuthController {
     @Operation(summary = "Get engineer application details")
     EngineerApplicationDetailResponse getEngineerApplication(@PathVariable UUID applicationId) {
         return authService.getEngineerApplication(applicationId);
+    }
+
+    @GetMapping("/admin/engineer-applications/{applicationId}/documents/{documentId}")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "View a qualification document of an engineer application")
+    ResponseEntity<byte[]> getEngineerDocument(
+            @PathVariable UUID applicationId,
+            @PathVariable UUID documentId) {
+        EngineerDocumentContent document = authService.loadEngineerDocument(applicationId, documentId);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline()
+                        .filename(document.fileName(), StandardCharsets.UTF_8)
+                        .build()
+                        .toString())
+                .contentType(MediaType.parseMediaType(document.contentType()))
+                .body(document.content());
     }
 
     @PostMapping("/admin/engineer-applications/{applicationId}/approve")

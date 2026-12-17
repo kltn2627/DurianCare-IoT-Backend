@@ -1,5 +1,8 @@
 package com.duriancare.auth.service;
 
+import com.duriancare.auth.exception.ResourceNotFoundException;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import com.duriancare.auth.config.EngineerDocumentStorageProperties;
 import com.duriancare.auth.exception.InvalidRequestException;
 import java.awt.image.BufferedImage;
@@ -61,6 +64,20 @@ public class S3EngineerDocumentStorageService implements EngineerDocumentStorage
                 }
             }
             throw exception;
+        }
+    }
+
+    @Override
+    public byte[] load(String objectKey) {
+        try {
+            return s3Client.getObjectAsBytes(GetObjectRequest.builder()
+                    .bucket(properties.bucket())
+                    .key(objectKey)
+                    .build()).asByteArray();
+        } catch (NoSuchKeyException exception) {
+            throw new ResourceNotFoundException("Engineer document file was not found");
+        } catch (RuntimeException exception) {
+            throw new EngineerDocumentStorageException("Could not read engineer document from S3", exception);
         }
     }
 

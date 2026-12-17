@@ -8,7 +8,8 @@ public record SearchResult(
         String type,
         String title,
         String content,
-        Instant updatedAt) {
+        Instant updatedAt,
+        String slug) {
 
     public static SearchResult from(SearchDocument document) {
         return new SearchResult(
@@ -16,6 +17,7 @@ public record SearchResult(
                 document.getType(),
                 document.getTitle(),
                 document.getContent(),
-                document.getUpdatedAt());
+                document.getUpdatedAt(),
+                document.getMetadata() != null && document.getMetadata().get("slug") instanceof String slug ? slug : null);
     }
 }

@@ -1,5 +1,6 @@
 package com.duriancare.auth.service;
 
+import com.duriancare.auth.exception.ResourceNotFoundException;
 import com.duriancare.auth.config.EngineerDocumentStorageProperties;
 import com.duriancare.auth.exception.InvalidRequestException;
 import java.awt.image.BufferedImage;
@@ -54,6 +55,22 @@ public class LocalEngineerDocumentStorageService implements EngineerDocumentStor
                 }
             }
             throw exception;
+        }
+    }
+
+    @Override
+    public byte[] load(String objectKey) {
+        Path target = rootDirectory.resolve(objectKey).normalize();
+        if (!target.startsWith(rootDirectory)) {
+            throw new EngineerDocumentStorageException("Document path is invalid");
+        }
+        if (!Files.isRegularFile(target)) {
+            throw new ResourceNotFoundException("Engineer document file was not found");
+        }
+        try {
+            return Files.readAllBytes(target);
+        } catch (IOException exception) {
+            throw new EngineerDocumentStorageException("Could not read engineer document from local storage", exception);
         }
     }
 

@@ -7,8 +7,13 @@ import org.springframework.data.elasticsearch.annotations.DateFormat;
 import org.springframework.data.elasticsearch.annotations.Document;
 import org.springframework.data.elasticsearch.annotations.Field;
 import org.springframework.data.elasticsearch.annotations.FieldType;
+import org.springframework.data.elasticsearch.annotations.InnerField;
+import org.springframework.data.elasticsearch.annotations.MultiField;
+import org.springframework.data.elasticsearch.annotations.Setting;
 
-@Document(indexName = "duriancare_search")
+// v2: accent-insensitive Vietnamese text and a sortable title; v1 was never filled.
+@Document(indexName = "duriancare_search_v2")
+@Setting(settingPath = "search/settings.json")
 public class SearchDocument {
 
     @Id
@@ -17,10 +22,12 @@ public class SearchDocument {
     @Field(type = FieldType.Keyword)
     private String type;
 
-    @Field(type = FieldType.Text)
+    @MultiField(
+            mainField = @Field(type = FieldType.Text, analyzer = "vi_text"),
+            otherFields = @InnerField(suffix = "sort", type = FieldType.Keyword, normalizer = "vi_sort"))
     private String title;
 
-    @Field(type = FieldType.Text)
+    @Field(type = FieldType.Text, analyzer = "vi_text")
     private String content;
 
     @Field(type = FieldType.Object, enabled = false)

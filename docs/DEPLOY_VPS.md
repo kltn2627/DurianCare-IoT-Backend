@@ -117,6 +117,8 @@ Khôi phục:
 ```bash
 docker exec -i duriancare-postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < /var/backups/duriancare/postgres-<thời_điểm>.dump
 docker exec -i duriancare-mongodb sh -c 'mongorestore --drop --archive --gzip -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' < /var/backups/duriancare/mongo-<thời_điểm>.archive.gz
+# Tệp tải lên: chứng chỉ kỹ sư, ảnh bìa bài viết, ảnh cộng đồng
+gunzip -c /var/backups/duriancare/uploads-<thời_điểm>.tar.gz | docker cp - duriancare-auth-service:/app/
 ```
 
 ## 7. Cập nhật và quay lại bản cũ
