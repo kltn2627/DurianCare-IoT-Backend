@@ -193,7 +193,7 @@ jobs:
 
       - name: Validate Caddyfile
         run: |
-          docker run --rm -e API_DOMAIN=api.example.test -e ACME_EMAIL=ci@example.test \
+          docker run --rm -e API_DOMAIN=api.example.test -e WEB_DOMAIN=example.test -e ACME_EMAIL=ci@example.test \
             -v "$PWD/infrastructure/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
             caddy:2.8.4-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
