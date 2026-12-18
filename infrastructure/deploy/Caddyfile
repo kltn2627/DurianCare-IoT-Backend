@@ -62,3 +62,24 @@
 		}
 	}
 }
+
+# Web client (container duriancare-web, deployed by the web repository's deploy/vps-deploy.sh).
+# The DNS A records of {$WEB_DOMAIN} and www.{$WEB_DOMAIN} must point at this VPS.
+www.{$WEB_DOMAIN} {
+	redir https://{$WEB_DOMAIN}{uri} permanent
+}
+
+{$WEB_DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 25MB
+	}
+	reverse_proxy duriancare-web:3000
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}
